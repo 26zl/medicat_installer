@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace medicat {
 
@@ -39,6 +40,8 @@ private:
 
     void OnInstall();
     void OnVerify();
+    void OnReExtract();
+    void OnApplyUpdatePack();
     void PostProgress(int percent, bool clearLog = false);
     void PostExtractProgress(int percent, const std::wstring& file = L"", bool resetLog = false,
                              const wchar_t* cliTipKey = nullptr);
@@ -57,7 +60,13 @@ private:
     void EnsureTelemetryConsent();
     void LogOperationFailure(const std::wstring& message, const std::wstring& title);
     DiagnosticContext BuildDiagnosticContext() const;
-    VerificationOutcome VerifyDriveFiles(const std::wstring& drive, bool showFileProgress = true);
+    VerificationOutcome VerifyDriveFiles(const std::wstring& drive, bool showFileProgress = true,
+                                         const std::wstring& manifestOverride = L"");
+    // Build a merged MD5 manifest for verify from the pack chosen with Browse in this run; empty packBrowse = no pack.
+    bool PrepareUpdatePackManifest(const std::wstring& packBrowse, std::wstring& mergedManifestPath,
+                                   std::wstring& error);
+    bool ApplySelectedUpdatePack(const std::wstring& drive, const std::wstring& packBrowse,
+                                 std::wstring& mergedManifestPath, std::wstring& error);
     bool TryReExtractFailedFiles(const std::wstring& drive, const std::wstring& archive,
                                  const std::vector<std::wstring>& failureDetails,
                                  std::wstring* errorDetail = nullptr);
@@ -67,10 +76,13 @@ private:
     bool PromptWipeConfirm(const std::wstring& drive, bool format, bool runVentoy);
     bool EnsureHelpGateAcknowledged();
     void RunPreInstallThread(std::wstring drive, bool format, bool runVentoy, std::wstring pinVersion,
-                             VentoyInstallOptions ventoyInstall, std::wstring archive);
+                             VentoyInstallOptions ventoyInstall, std::wstring archive, std::wstring packBrowse,
+                             std::wstring releaseVersion);
     void RunInstallThread(std::wstring drive, bool format, bool runVentoy, std::wstring pinVersion,
-                          VentoyInstallOptions ventoyInstall);
-    void RunVerifyThread(std::wstring drive);
+                          VentoyInstallOptions ventoyInstall, std::wstring packBrowse);
+    void RunVerifyThread(std::wstring drive, std::wstring packBrowse = L"");
+    void RunReExtractThread(std::wstring drive, std::wstring archive, std::vector<std::wstring> failures);
+    void RunApplyUpdatePackThread(std::wstring drive, std::wstring packBrowse);
 
     int RunGui();
     int RunHeadless(const CliOptions& cli);
@@ -85,7 +97,9 @@ private:
     int MapHeadlessExitCode(bool success, const std::wstring& message, const std::wstring& title) const;
     void LogCommandLine(int argc, wchar_t** argv);
     void LogMediCatArchiveDebug(const std::wstring& path) const;
-    std::wstring ResolveArchivePath(const std::wstring& overridePath) const;
+    std::wstring ResolveArchivePath(const std::wstring& overridePath,
+                                    const std::wstring& releaseVersion = L"") const;
+    std::wstring CurrentReleaseVersion() const;
     bool ShouldAutoConfirm() const;
     bool IsQuiet() const;
     bool WantsReExtract() const;

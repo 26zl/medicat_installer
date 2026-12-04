@@ -113,6 +113,8 @@ public:
     int Run();
     void SetInstallHandler(InstallHandler handler);
     void SetVerifyHandler(InstallHandler handler);
+    void SetReExtractHandler(InstallHandler handler);
+    void SetApplyUpdatePackHandler(InstallHandler handler);
     void SetLogHandler(std::function<void(const std::wstring&)> handler);
     void SetFailureLogUploadHandler(std::function<void()> handler);
     void SetBusy(bool busy, BusyProgressMode progressMode = BusyProgressMode::FileLog);
@@ -158,6 +160,10 @@ public:
     bool VentoyGptChecked() const;
     bool ShowAllDrivesChecked() const;
     std::wstring PinnedVentoyVersion() const;
+    // Selected MediCat release id from Advanced dropdown (e.g. L"v21.12").
+    std::wstring SelectedReleaseVersion() const;
+    // Pack chosen with Browse in this run; empty = no pack (none is picked up automatically).
+    std::wstring UpdatePackPath() const;
     HWND Hwnd() const { return hwnd_; }
 
 private:
@@ -176,7 +182,14 @@ private:
     void RefreshDriveVentoyStatus(bool updateStatusBar = true);
     void ApplyVentoyStatus(VentoyStatusPayload* payload);
     void RefreshDriveVentoyControls();
-    void UpdateVerifyFilesButton();
+    void UpdateActionButtons();
+    void InitHolidaySnow();
+    void ShutdownHolidaySnow();
+    void TickHolidaySnow();
+    void LayoutHolidaySnowOverlay();
+    bool EnsureHolidaySnowBuffer(int width, int height);
+    void ReleaseHolidaySnowBuffer();
+    void PresentHolidaySnowOverlay(bool redrawFlakes);
     bool HandleDeviceChange(WPARAM wp, LPARAM lp);
     void ScheduleDriveChangeRefresh();
     void OnDebouncedDriveChange();
@@ -209,6 +222,12 @@ private:
     void LoadFileLogTabFromDisk(FileLogTab tab);
     static LRESULT CALLBACK FileLogEditSubclassProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR id, DWORD_PTR data);
     void UpdateAdvancedControls();
+    void PopulateReleaseVersionCombo();
+    void OnReleaseVersionChanged();
+    void UpdateUpdatePackPathDisplay();
+    void BrowseUpdatePack();
+    void ClearUpdatePack();
+    void ApplyUpdatePackClicked();
     void LayoutHeader();
     void LayoutMainContent();
     void RefreshCreditsWindowText();
@@ -242,6 +261,8 @@ private:
     void TryOpenDebugMenuFromLogoClick(HWND source);
     void OpenDebugMenu(int screenX, int screenY);
     void HandleDebugMenuCommand(int id);
+    void ApplyDownloadSectionForce(int forceMode);
+    bool EffectiveArchiveMissing(bool realMissing) const;
 
     HINSTANCE instance_ = nullptr;
     HWND hwnd_ = nullptr;
@@ -255,12 +276,22 @@ private:
     HWND formatCheck_ = nullptr;
     HWND ventoyActionCheck_ = nullptr;
     HWND advancedCheck_ = nullptr;
+    HWND releaseVersionLabel_ = nullptr;
+    HWND releaseVersionCombo_ = nullptr;
     HWND pinVentoyCheck_ = nullptr;
     HWND ventoySecureBootCheck_ = nullptr;
     HWND ventoyGptCheck_ = nullptr;
     HWND ventoyVersionCombo_ = nullptr;
+    HWND updatePackLabel_ = nullptr;
+    HWND updatePackEdit_ = nullptr;
+    HWND updatePackBrowseBtn_ = nullptr;
+    HWND updatePackClearBtn_ = nullptr;
+    HWND updatePackApplyBtn_ = nullptr;
     HWND installBtn_ = nullptr;
+    std::wstring updatePackPath_;
     HWND verifyFilesBtn_ = nullptr;
+    HWND reextractBtn_ = nullptr;
+    HWND updateBtn_ = nullptr;
     HWND openLogBtn_ = nullptr;
     HWND manualInstallBtn_ = nullptr;
     HWND creditsBtn_ = nullptr;
@@ -273,6 +304,7 @@ private:
     HWND downloadMirror2Btn_ = nullptr;
     HWND downloadTorrentBtn_ = nullptr;
     HWND downloadMagnetBtn_ = nullptr;
+    HWND downloadUnreliableLabel_ = nullptr;
     HWND downloadGoogleDriveBtn_ = nullptr;
     HWND downloadMegaBtn_ = nullptr;
     HWND browseArchiveBtn_ = nullptr;
@@ -347,6 +379,8 @@ private:
     std::wstring progressPercentText_ = L"0%";
     InstallHandler onInstall_;
     InstallHandler onVerify_;
+    InstallHandler onReExtract_;
+    InstallHandler onApplyUpdatePack_;
     std::function<void(const std::wstring&)> onLog_;
     std::function<void()> onFailureLogUpload_;
     bool hasLastVentoyLog_ = false;
@@ -359,6 +393,7 @@ private:
     bool ventoyVersionsLoaded_ = false;
     bool archiveMissing_ = false;
     std::wstring archiveOverridePath_;
+    int downloadSectionForce_ = 0;  // DebugUiSectionForce: Auto / ForceShow / ForceHide
     bool ventoyOnDrive_ = false;
     bool medicatOnDrive_ = false;
     std::wstring lastVentoyControlDrive_;
@@ -374,6 +409,24 @@ private:
     std::atomic<uint64_t> driveListGeneration_{0};
     std::atomic<uint64_t> ventoyStatusGeneration_{0};
     BusyProgressMode busyProgressMode_ = BusyProgressMode::None;
+
+    struct SnowFlake {
+        float x = 0.0f;
+        float y = 0.0f;
+        float speed = 1.0f;
+        float drift = 0.0f;
+        float phase = 0.0f;
+        float size = 2.0f;
+        BYTE shade = 220;
+    };
+    std::vector<SnowFlake> snowFlakes_;
+    HWND snowOverlay_ = nullptr;
+    HDC snowMemDc_ = nullptr;
+    HBITMAP snowDib_ = nullptr;
+    HBITMAP snowOldBmp_ = nullptr;
+    void* snowBits_ = nullptr;
+    int snowBufW_ = 0;
+    int snowBufH_ = 0;
 };
 
 }  // namespace medicat

@@ -1,9 +1,12 @@
 // Console test runner for installer logic that needs no GUI, USB stick or network.
 // Built as MedicatTests when CMake is configured with -DMEDICAT_BUILD_TESTS=ON.
+#include "archive.h"
 #include "cli.h"
+#include "downloads.h"
 #include "drives.h"
 #include "extras.h"
 #include "spec_generated.h"
+#include "update_pack.h"
 #include "verify.h"
 
 #include <windows.h>
@@ -160,6 +163,90 @@ void TestPresenceCheck() {
     Check(!result.likelyInstalled, "an empty folder is not a MediCat stick");
 }
 
+std::string PackInfoJson(const std::string& contentRoot, const std::string& manifest, const std::string& remove,
+                         const std::string& add) {
+    return "{\"version\":\"26.12\",\"base\":\"21.12\",\"contentRoot\":\"" + contentRoot + "\",\"manifest\":\"" +
+           manifest + "\",\"archiveMd5\":\"0123456789abcdef0123456789abcdef\",\"remove\":[" + remove +
+           "],\"add\":[" + add + "]}";
+}
+
+bool ParsesAsPack(const std::string& json) {
+    medicat::UpdatePackInfo info;
+    std::wstring error;
+    return medicat::ParseUpdatePackInfoJson(json, info, error);
+}
+
+void TestUpdatePackInfo() {
+    const std::string manifest = "MedicatUpdate.md5";
+    const std::string add = R"("Bootables/New/tool.iso")";
+    Check(ParsesAsPack(PackInfoJson(".", manifest, R"("Bootables/Old", "Tools\\Legacy")", add)),
+          "a pack with plain paths on the drive parses");
+
+    // JSON string tokens: a doubled backslash in the JSON is one backslash in the path.
+    const char* const unsafePaths[] = {
+        R"("")",
+        R"("/Windows")",
+        R"("\\Windows")",
+        R"("\\\\server\\share\\x")",
+        R"("//server/share/x")",
+        R"("C:\\Windows")",
+        R"("C:Windows")",
+        R"("Bootables/tool.iso:stream")",
+        R"("..")",
+        R"("Bootables/../../Windows")",
+        R"("Bootables\\..\\..\\Windows")",
+        R"("./Bootables")",
+        R"("Bootables/.")",
+        R"("Bootables/tool.")",
+        R"("Bootables/tool ")",
+        R"("Bootables/*")",
+    };
+    for (const char* path : unsafePaths) {
+        Check(!ParsesAsPack(PackInfoJson(".", manifest, path, add)), "an unsafe remove[] path is refused");
+        Check(!ParsesAsPack(PackInfoJson(".", manifest, "", path)), "an unsafe add[] path is refused");
+    }
+    Check(!ParsesAsPack(PackInfoJson("", manifest, "", add)), "an empty contentRoot is refused");
+    Check(!ParsesAsPack(PackInfoJson("..", manifest, "", add)), "a contentRoot other than . is refused");
+    Check(!ParsesAsPack(PackInfoJson(".", "../MedicatUpdate.md5", "", add)),
+          "a manifest outside the archive root is refused");
+    Check(!ParsesAsPack(PackInfoJson(".", "C:MedicatUpdate.md5", "", add)), "a drive-qualified manifest is refused");
+    Check(!ParsesAsPack(PackInfoJson(".", "MedicatUpdate.md5:x", "", add)), "a manifest naming a stream is refused");
+
+    Check(!medicat::ResolveUpdatePackPath(L"").found, "no update pack is used unless one was chosen");
+    wchar_t dir[MAX_PATH]{};
+    GetTempPathW(MAX_PATH, dir);
+    const std::wstring chosen = std::wstring(dir) + L"MediCat.USB.vTest.update.7z";
+    {
+        std::ofstream out(chosen.c_str(), std::ios::binary | std::ios::trunc);
+        out << "x";
+    }
+    Check(medicat::ResolveUpdatePackPath(chosen).found, "a chosen MediCat.USB.*.update.7z is used");
+    DeleteFileW(chosen.c_str());
+    Check(!medicat::ResolveUpdatePackPath(chosen).found, "a chosen pack that no longer exists is not used");
+    const std::wstring otherName = WriteTempFile("x");
+    Check(!medicat::ResolveUpdatePackPath(otherName).found, "a chosen file with another name is not used");
+    DeleteFileW(otherName.c_str());
+}
+
+void TestReleaseTable() {
+    Check(medicat::kMediCatReleaseCount >= 1, "at least one MediCat release is offered");
+    for (size_t i = 0; i < medicat::kMediCatReleaseCount; ++i) {
+        Check(medicat::MediCatReleaseIsPinned(medicat::kMediCatReleases[i]),
+              "every offered release pins an MD5 and a size");
+    }
+
+    medicat::MediCatReleaseInfo unpinned = medicat::DefaultMediCatRelease();
+    unpinned.fullBytes = 1;
+    unpinned.md5 = "";
+    const std::wstring archive = WriteTempFile("not a MediCat archive");
+    medicat::MediCatArchiveInfo info = medicat::InspectMediCatArchive(archive, unpinned);
+    std::wstring error;
+    Check(!medicat::VerifyMediCatArchiveMd5(info, unpinned, error), "an archive never passes without a pinned MD5");
+    Check(info.state != medicat::MediCatArchiveState::Verified,
+          "an archive without a pinned MD5 is not marked verified");
+    DeleteFileW(archive.c_str());
+}
+
 }  // namespace
 
 static_assert(medicat::kMediCatSplitPartCount == 6, "spec: six Google Drive split parts");
@@ -172,6 +259,8 @@ int main() {
     TestFileHashing();
     TestProtectedDrives();
     TestPresenceCheck();
+    TestUpdatePackInfo();
+    TestReleaseTable();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

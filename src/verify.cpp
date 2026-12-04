@@ -19,6 +19,8 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #pragma comment(lib, "advapi32.lib")
@@ -91,7 +93,13 @@ std::wstring NormalizeRelativePath(std::wstring path) {
         path.erase(path.begin());
     }
     for (wchar_t& ch : path) {
+        if (ch == L'\\') {
+            ch = L'/';
+        }
         ch = static_cast<wchar_t>(towlower(ch));
+    }
+    while (!path.empty() && path.back() == L'/') {
+        path.pop_back();
     }
     return path;
 }
@@ -122,6 +130,12 @@ std::wstring ResolveVerifyPath(const std::wstring& driveRoot, const std::wstring
         combined += L'\\';
     }
     combined += relativePath;
+    // Manifest paths use '/'; \\?\ long paths require '\' or Win32 treats the file as missing.
+    for (wchar_t& ch : combined) {
+        if (ch == L'/') {
+            ch = L'\\';
+        }
+    }
     return ToLongPath(combined);
 }
 
@@ -281,6 +295,50 @@ bool WriteFailedFilesList(const std::wstring& path, const std::vector<std::wstri
     }
     return out.good();
 }
+
+}  // namespace
+
+std::wstring RelativePathFromFailureDetail(const std::wstring& detail) {
+    const size_t pos = detail.find(L" (");
+    if (pos == std::wstring::npos) {
+        return detail;
+    }
+    return detail.substr(0, pos);
+}
+
+bool ReadFailedFilesList(const std::wstring& path, std::vector<std::wstring>& outFailureDetails) {
+    outFailureDetails.clear();
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return false;
+    }
+
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    size_t offset = 0;
+    if (content.size() >= 3 && static_cast<unsigned char>(content[0]) == 0xEF &&
+        static_cast<unsigned char>(content[1]) == 0xBB && static_cast<unsigned char>(content[2]) == 0xBF) {
+        offset = 3;
+    }
+
+    while (offset < content.size()) {
+        size_t end = content.find('\n', offset);
+        if (end == std::string::npos) {
+            end = content.size();
+        }
+        std::string line = content.substr(offset, end - offset);
+        offset = end + 1;
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        if (line.empty()) {
+            continue;
+        }
+        outFailureDetails.push_back(::medicat::Utf8ToWide(line));
+    }
+    return true;
+}
+
+namespace {
 
 void ReportProgress(const VerifyOptions& options, size_t current, size_t total, const std::wstring& file,
                     size_t& lastPercent) {
@@ -1015,6 +1073,82 @@ VerifyResult VerifyMedicatFiles(const VerifyOptions& options) {
 
     result.success = result.error.empty() && result.failedFiles == 0;
     return result;
+}
+
+bool WriteMergedMd5Manifest(const std::wstring& baseManifestPath, const std::wstring& packManifestPath,
+                            const std::vector<std::wstring>& removePaths, const std::wstring& outPath,
+                            std::wstring& error) {
+    error.clear();
+
+    std::vector<Md5Entry> baseEntries;
+    if (!LoadMd5Manifest(baseManifestPath, baseEntries, error)) {
+        return false;
+    }
+
+    std::vector<Md5Entry> packEntries;
+    if (!packManifestPath.empty() && !LoadMd5Manifest(packManifestPath, packEntries, error)) {
+        return false;
+    }
+
+    std::unordered_set<std::wstring> removeSet;
+    removeSet.reserve(removePaths.size());
+    for (const std::wstring& path : removePaths) {
+        removeSet.insert(NormalizeRelativePath(path));
+    }
+
+    std::unordered_map<std::wstring, Md5Entry> merged;
+    merged.reserve(baseEntries.size() + packEntries.size());
+    for (Md5Entry& entry : baseEntries) {
+        const std::wstring key = NormalizeRelativePath(entry.relativePath);
+        if (removeSet.find(key) != removeSet.end()) {
+            continue;
+        }
+        merged[key] = std::move(entry);
+    }
+    for (Md5Entry& entry : packEntries) {
+        const std::wstring key = NormalizeRelativePath(entry.relativePath);
+        if (removeSet.find(key) != removeSet.end()) {
+            continue;
+        }
+        merged[key] = std::move(entry);
+    }
+
+    std::vector<std::wstring> keys;
+    keys.reserve(merged.size());
+    for (const auto& item : merged) {
+        keys.push_back(item.first);
+    }
+    std::sort(keys.begin(), keys.end());
+
+    HANDLE file = CreateFileW(outPath.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL,
+                              nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        error = L"Could not write merged MD5 manifest: " + outPath;
+        return false;
+    }
+
+    for (const std::wstring& key : keys) {
+        const Md5Entry& entry = merged[key];
+        std::string line = entry.expectedHash + " *";
+        std::string pathUtf8 = medicat::WideToUtf8(entry.relativePath);
+        for (char& ch : pathUtf8) {
+            if (ch == '\\') {
+                ch = '/';
+            }
+        }
+        line += pathUtf8;
+        line += '\n';
+        DWORD written = 0;
+        if (!WriteFile(file, line.data(), static_cast<DWORD>(line.size()), &written, nullptr) ||
+            written != line.size()) {
+            CloseHandle(file);
+            error = L"Failed writing merged MD5 manifest: " + outPath;
+            return false;
+        }
+    }
+
+    CloseHandle(file);
+    return true;
 }
 
 }  // namespace medicat
