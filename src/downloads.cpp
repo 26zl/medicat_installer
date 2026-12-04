@@ -2,7 +2,9 @@
 
 namespace medicat {
 
-const MediCatReleaseInfo kMediCatReleases[] = {
+namespace {
+
+constexpr MediCatReleaseInfo kReleaseTable[] = {
     {
         kMediCatVersion,
         kMediCatArchiveFileName,
@@ -15,20 +17,23 @@ const MediCatReleaseInfo kMediCatReleases[] = {
         kDownloadGoogleDriveUrl,
         kDownloadMegaUrl,
     },
-    {
-        L"26.12",
-        L"MediCat.USB.v26.12.7z",
-        0,
-        "",
-        L"",
-        L"",
-        L"",
-        L"",
-        L"",
-        L"",
-    },
 };
 
-const size_t kMediCatReleaseCount = sizeof(kMediCatReleases) / sizeof(kMediCatReleases[0]);
+constexpr bool AllReleasesPinned() {
+    for (const MediCatReleaseInfo& release : kReleaseTable) {
+        if (!MediCatReleaseIsPinned(release)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The archive checks trust only a pinned MD5 and size, so no release may be offered without them.
+static_assert(AllReleasesPinned(), "every MediCat release needs a pinned MD5 and size");
+
+}  // namespace
+
+const MediCatReleaseInfo* const kMediCatReleases = kReleaseTable;
+const size_t kMediCatReleaseCount = sizeof(kReleaseTable) / sizeof(kReleaseTable[0]);
 
 }  // namespace medicat

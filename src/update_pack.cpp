@@ -1,17 +1,16 @@
 #include "update_pack.h"
 
-#include "downloads.h"
-#include "offline.h"
 #include "util.h"
 
 #include <windows.h>
 
-#include <algorithm>
 #include <cctype>
+#include <cwchar>
 #include <cwctype>
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <utility>
 
 namespace medicat {
 
@@ -30,6 +29,51 @@ std::wstring NormalizePackRelPath(std::wstring path) {
         path.pop_back();
     }
     return path;
+}
+
+// Accepts only a plain path relative to the drive root: no ':' (drive letters, streams), no rooted
+// or UNC form, no '.' or '..' segment, no segment Windows would trim (trailing dot or space) and no
+// character that Windows forbids in file names or 7-Zip reads as a wildcard.
+bool IsSafePackRelPath(const std::wstring& path) {
+    if (path.empty() || path.front() == L'\\' || path.front() == L'/') {
+        return false;
+    }
+    for (size_t i = 0; i < path.size(); ++i) {
+        const wchar_t ch = path[i];
+        if (ch == L'\\' || ch == L'/') {
+            continue;
+        }
+        if (ch < 0x20 || std::wcschr(L":*?\"<>|", ch) != nullptr) {
+            return false;
+        }
+        const bool segmentEnds = i + 1 == path.size() || path[i + 1] == L'\\' || path[i + 1] == L'/';
+        if (segmentEnds && (ch == L'.' || ch == L' ')) {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::wstring ForDisplay(std::wstring text) {
+    for (wchar_t& ch : text) {
+        if (ch < 0x20) {
+            ch = L'?';
+        }
+    }
+    return text;
+}
+
+// Checks the raw info.json entries, then normalizes them for the rest of the apply.
+bool CheckPackPaths(const wchar_t* field, std::vector<std::wstring>& paths, std::wstring& error) {
+    for (std::wstring& path : paths) {
+        if (!IsSafePackRelPath(path)) {
+            error = std::wstring(L"info.json ") + field + L"[] has a path that is not a plain path on the drive: \"" +
+                    ForDisplay(path) + L"\"";
+            return false;
+        }
+        path = NormalizePackRelPath(path);
+    }
+    return true;
 }
 
 std::wstring ToLowerCopy(std::wstring value) {
@@ -244,7 +288,7 @@ bool ExtractJsonStringArrayField(const std::string& json, const char* key, std::
             }
             item.push_back(ch);
         }
-        values.push_back(NormalizePackRelPath(Utf8ToWide(item)));
+        values.push_back(Utf8ToWide(item));
     }
     return false;
 }
@@ -262,40 +306,6 @@ bool GlobEndsWithUpdate7z(const std::wstring& fileName) {
 bool GlobStartsWithMedicatUsb(const std::wstring& fileName) {
     const std::wstring lower = ToLowerCopy(fileName);
     return lower.rfind(L"medicat.usb.", 0) == 0;
-}
-
-void CollectUpdatePackCandidates(const std::wstring& directory, std::vector<std::wstring>& outPaths) {
-    if (directory.empty()) {
-        return;
-    }
-    const std::wstring pattern = JoinPath(directory, kMediCatUpdatePackGlob);
-    WIN32_FIND_DATAW findData{};
-    HANDLE find = FindFirstFileW(pattern.c_str(), &findData);
-    if (find == INVALID_HANDLE_VALUE) {
-        return;
-    }
-    do {
-        if (findData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
-            continue;
-        }
-        const std::wstring name = findData.cFileName;
-        if (!MatchesUpdatePackGlob(name)) {
-            continue;
-        }
-        outPaths.push_back(JoinPath(directory, name));
-    } while (FindNextFileW(find, &findData));
-    FindClose(find);
-}
-
-uint64_t FileLastWrite100ns(const std::wstring& path) {
-    WIN32_FILE_ATTRIBUTE_DATA data{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) {
-        return 0;
-    }
-    ULARGE_INTEGER value{};
-    value.LowPart = data.ftLastWriteTime.dwLowDateTime;
-    value.HighPart = data.ftLastWriteTime.dwHighDateTime;
-    return value.QuadPart;
 }
 
 bool EnsureDirectoryDeep(const std::wstring& path) {
@@ -330,11 +340,47 @@ bool EnsureDirectoryDeep(const std::wstring& path) {
     return CreateDirectoryW(normalized.c_str(), nullptr) || GetLastError() == ERROR_ALREADY_EXISTS;
 }
 
-bool IsDriveRootPath(std::wstring path) {
-    while (!path.empty() && (path.back() == L'\\' || path.back() == L'/')) {
-        path.pop_back();
+bool ResolveFullPath(const std::wstring& path, std::wstring& full) {
+    full.clear();
+    const DWORD needed = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+    if (needed == 0) {
+        return false;
     }
-    return path.size() == 2 && path[1] == L':';
+    std::wstring buffer(needed, L'\0');
+    const DWORD written = GetFullPathNameW(path.c_str(), needed, buffer.data(), nullptr);
+    if (written == 0 || written >= needed) {
+        return false;
+    }
+    buffer.resize(written);
+    full = std::move(buffer);
+    return true;
+}
+
+// rootFull is a full path ending in a backslash; the path is resolved the way the file APIs resolve
+// it, so one that only looks like it lies under the root is refused.
+bool ResolveStrictlyUnderRoot(const std::wstring& rootFull, const std::wstring& path, std::wstring& full) {
+    if (!ResolveFullPath(path, full) || full.size() <= rootFull.size()) {
+        return false;
+    }
+    return CompareStringOrdinal(full.c_str(), static_cast<int>(rootFull.size()), rootFull.c_str(),
+                                static_cast<int>(rootFull.size()), TRUE) == CSTR_EQUAL;
+}
+
+bool IsReparsePoint(const std::wstring& path) {
+    const DWORD attrs = GetFileAttributesW(path.c_str());
+    return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
+}
+
+// GetFullPathNameW is lexical: a junction or symbolic link between the root and the target would
+// still send the file operation off the drive.
+bool HasReparsePointAncestor(const std::wstring& rootFull, const std::wstring& full) {
+    for (size_t pos = full.find(L'\\', rootFull.size()); pos != std::wstring::npos;
+         pos = full.find(L'\\', pos + 1)) {
+        if (IsReparsePoint(full.substr(0, pos))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool DirectoryHasChildren(const std::wstring& path) {
@@ -357,71 +403,74 @@ bool DirectoryHasChildren(const std::wstring& path) {
     return hasChildren;
 }
 
-// Remove empty parent folders up to (but not including) driveRoot after a file/dir delete.
-void PruneEmptyParentDirs(const std::wstring& deletedPath, const std::wstring& driveRoot,
+// Remove empty parent folders of a deleted path, stopping below the drive root (rootFull).
+void PruneEmptyParentDirs(const std::wstring& deletedPath, const std::wstring& rootFull,
                           const std::function<void(const std::wstring&)>& onLog) {
     std::wstring current = deletedPath;
     for (;;) {
         const size_t slash = current.find_last_of(L"\\/");
-        if (slash == std::wstring::npos || slash < 2) {
+        if (slash == std::wstring::npos || slash < rootFull.size()) {
             break;
         }
-        current = current.substr(0, slash);
-        if (current.size() == 2 && current[1] == L':') {
-            break;
-        }
-        if (IsDriveRootPath(current) || ToLowerCopy(current) == ToLowerCopy(driveRoot)) {
-            break;
-        }
-        // Stay under the destination drive root.
-        std::wstring root = driveRoot;
-        while (!root.empty() && (root.back() == L'\\' || root.back() == L'/')) {
-            root.pop_back();
-        }
-        if (ToLowerCopy(current).rfind(ToLowerCopy(root), 0) != 0) {
+        current.resize(slash);
+        std::wstring full;
+        if (!ResolveStrictlyUnderRoot(rootFull, current, full)) {
             break;
         }
 
-        const DWORD attrs = GetFileAttributesW(current.c_str());
+        const DWORD attrs = GetFileAttributesW(full.c_str());
         if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
             break;
         }
-        if (DirectoryHasChildren(current)) {
+        if (DirectoryHasChildren(full)) {
             break;
         }
-        if (RemoveDirectoryW(current.c_str()) == 0) {
+        if (RemoveDirectoryW(full.c_str()) == 0) {
             break;
         }
         if (onLog) {
-            onLog(L"Update pack pruned empty dir: " + current);
+            onLog(L"Update pack pruned empty dir: " + full);
         }
     }
 }
 
-bool DeletePathRecursive(const std::wstring& path) {
-    const DWORD attrs = GetFileAttributesW(path.c_str());
+// Deletes only what resolves strictly under rootFull. Junctions and symbolic links are removed as
+// links; what they point at is left alone.
+bool DeletePathRecursive(const std::wstring& path, const std::wstring& rootFull) {
+    std::wstring full;
+    if (!ResolveStrictlyUnderRoot(rootFull, path, full)) {
+        return false;
+    }
+    const DWORD attrs = GetFileAttributesW(full.c_str());
     if (attrs == INVALID_FILE_ATTRIBUTES) {
         return true;
     }
+    const bool isLink = (attrs & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
     if ((attrs & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-        SetFileAttributesW(path.c_str(), FILE_ATTRIBUTE_NORMAL);
-        return DeleteFileW(path.c_str()) != 0;
+        if (!isLink) {
+            SetFileAttributesW(full.c_str(), FILE_ATTRIBUTE_NORMAL);
+        }
+        return DeleteFileW(full.c_str()) != 0;
     }
 
-    const std::wstring pattern = JoinPath(path, L"*");
-    WIN32_FIND_DATAW findData{};
-    HANDLE find = FindFirstFileW(pattern.c_str(), &findData);
-    if (find != INVALID_HANDLE_VALUE) {
-        do {
-            const std::wstring name = findData.cFileName;
-            if (name == L"." || name == L"..") {
-                continue;
-            }
-            DeletePathRecursive(JoinPath(path, name));
-        } while (FindNextFileW(find, &findData));
-        FindClose(find);
+    if (!isLink) {
+        const std::wstring pattern = JoinPath(full, L"*");
+        WIN32_FIND_DATAW findData{};
+        HANDLE find = FindFirstFileW(pattern.c_str(), &findData);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                const std::wstring name = findData.cFileName;
+                // Skips "." and ".." and names Win32 would resolve elsewhere by trimming a trailing dot or
+                // space; the folder then stays and the remove fails.
+                if (name.empty() || name.back() == L'.' || name.back() == L' ') {
+                    continue;
+                }
+                DeletePathRecursive(JoinPath(full, name), rootFull);
+            } while (FindNextFileW(find, &findData));
+            FindClose(find);
+        }
     }
-    return RemoveDirectoryW(path.c_str()) != 0;
+    return RemoveDirectoryW(full.c_str()) != 0;
 }
 
 bool PathExistsUnder(const std::wstring& root, const std::wstring& relative) {
@@ -441,34 +490,17 @@ bool MatchesUpdatePackGlob(const std::wstring& fileName) {
     return GlobStartsWithMedicatUsb(fileName) && GlobEndsWithUpdate7z(fileName);
 }
 
-UpdatePackResolveResult ResolveUpdatePackPath(const std::wstring& installerRoot,
-                                              const std::wstring& browseOverride) {
+UpdatePackResolveResult ResolveUpdatePackPath(const std::wstring& chosenPath) {
     UpdatePackResolveResult result;
-    if (!browseOverride.empty()) {
-        result.path = browseOverride;
-        result.candidates.push_back(browseOverride);
-        // Explicit browse still has to look like MediCat.USB.*.update.7z — never a
-        // split zip volume or the base MediCat.USB.vXX.XX.7z archive.
-        const auto slash = browseOverride.find_last_of(L"\\/");
-        const std::wstring name =
-            (slash == std::wstring::npos) ? browseOverride : browseOverride.substr(slash + 1);
-        result.found = FileExists(browseOverride) && MatchesUpdatePackGlob(name);
+    if (chosenPath.empty()) {
         return result;
     }
-
-    CollectUpdatePackCandidates(installerRoot, result.candidates);
-    CollectUpdatePackCandidates(GetOfflineDirectory(), result.candidates);
-
-    if (result.candidates.empty()) {
-        return result;
-    }
-
-    std::stable_sort(result.candidates.begin(), result.candidates.end(),
-                     [](const std::wstring& a, const std::wstring& b) {
-                         return FileLastWrite100ns(a) > FileLastWrite100ns(b);
-                     });
-    result.found = true;
-    result.path = result.candidates.front();
+    result.path = chosenPath;
+    // The chosen file still has to look like MediCat.USB.*.update.7z — never a
+    // split zip volume or the base MediCat.USB.vXX.XX.7z archive.
+    const auto slash = chosenPath.find_last_of(L"\\/");
+    const std::wstring name = (slash == std::wstring::npos) ? chosenPath : chosenPath.substr(slash + 1);
+    result.found = FileExists(chosenPath) && MatchesUpdatePackGlob(name);
     return result;
 }
 
@@ -494,9 +526,6 @@ bool ParseUpdatePackInfoJson(const std::string& jsonUtf8, UpdatePackInfo& info, 
         error = L"info.json missing required string field: contentRoot";
         return false;
     }
-    if (contentRoot.empty()) {
-        contentRoot = ".";
-    }
     if (contentRoot != ".") {
         error = L"info.json contentRoot must be \".\" (flat USB-relative archive layout)";
         return false;
@@ -521,11 +550,21 @@ bool ParseUpdatePackInfoJson(const std::string& jsonUtf8, UpdatePackInfo& info, 
         return false;
     }
 
+    const std::wstring manifestName = Utf8ToWide(manifest);
+    if (!IsSafePackRelPath(manifestName) || manifestName.find_first_of(L"\\/") != std::wstring::npos) {
+        error = L"info.json manifest must be a plain file name in the archive root: \"" + ForDisplay(manifestName) +
+                L"\"";
+        return false;
+    }
+    if (!CheckPackPaths(L"remove", removePaths, error) || !CheckPackPaths(L"add", addPaths, error)) {
+        return false;
+    }
+
     info.name = Utf8ToWide(name);
     info.version = Utf8ToWide(version);
     info.base = Utf8ToWide(base);
     info.contentRoot = NormalizePackRelPath(Utf8ToWide(contentRoot));
-    info.manifest = NormalizePackRelPath(Utf8ToWide(manifest));
+    info.manifest = manifestName;
     info.archiveMd5 = ToLowerAscii(archiveMd5);
     std::string md5Manifest;
     ExtractJsonStringField(jsonUtf8, "md5Manifest", md5Manifest);
@@ -535,11 +574,6 @@ bool ParseUpdatePackInfoJson(const std::string& jsonUtf8, UpdatePackInfo& info, 
     info.bootablesOnly = bootablesOnly;
     info.remove = std::move(removePaths);
     info.add = std::move(addPaths);
-
-    if (info.manifest.find(L'/') != std::wstring::npos) {
-        error = L"info.json manifest must be a file name in the archive root";
-        return false;
-    }
 
     // bootablesOnly packs must not touch PortableApps/Programs or USB chrome root files.
     if (info.bootablesOnly) {
@@ -748,7 +782,17 @@ UpdatePackApplyResult ApplyUpdatePack(const std::wstring& sevenZipExe, const std
     if (dest.size() == 2 && dest[1] == L':') {
         dest += L'\\';
     }
+    std::wstring rootFull;
+    if (!ResolveFullPath(dest, rootFull) || rootFull.empty()) {
+        result.error = L"Could not resolve the drive root: " + dest;
+        return result;
+    }
+    if (rootFull.back() != L'\\') {
+        rootFull += L'\\';
+    }
 
+    // Every target is checked before the first change, so a refused pack leaves the drive as it was.
+    std::vector<std::pair<std::wstring, std::wstring>> removeTargets;  // info.json entry, full path
     for (const std::wstring& relative : result.info.remove) {
         if (result.info.bootablesOnly && IsBootablesProtectedPath(relative)) {
             if (onLog) {
@@ -762,23 +806,16 @@ UpdatePackApplyResult ApplyUpdatePack(const std::wstring& sevenZipExe, const std
                 ch = L'\\';
             }
         }
-        const std::wstring target = JoinPath(dest, rel);
-        if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
-            if (onLog) {
-                onLog(L"Update pack remove skip (missing): " + relative);
-            }
-            // Still drop empty parents left behind by earlier partial removes.
-            PruneEmptyParentDirs(target, dest, onLog);
-            continue;
-        }
-        if (!DeletePathRecursive(target)) {
-            result.error = L"Failed to remove path from drive: " + relative;
+        std::wstring target;
+        if (!ResolveStrictlyUnderRoot(rootFull, JoinPath(dest, rel), target)) {
+            result.error = L"Refusing to remove a path that is not under " + rootFull + L": " + relative;
             return result;
         }
-        if (onLog) {
-            onLog(L"Update pack removed: " + relative);
+        if (HasReparsePointAncestor(rootFull, target)) {
+            result.error = L"Refusing to remove a path below a junction or symbolic link: " + relative;
+            return result;
         }
-        PruneEmptyParentDirs(target, dest, onLog);
+        removeTargets.emplace_back(relative, target);
     }
 
     // Extract USB-relative add[] paths straight onto the drive (flat archive layout).
@@ -798,11 +835,36 @@ UpdatePackApplyResult ApplyUpdatePack(const std::wstring& sevenZipExe, const std
                 ch = L'\\';
             }
         }
+        std::wstring target;
+        if (!ResolveStrictlyUnderRoot(rootFull, JoinPath(dest, member), target) ||
+            HasReparsePointAncestor(rootFull, target) || IsReparsePoint(target)) {
+            result.error = L"Refusing to extract to a path that is not plainly under " + rootFull + L": " + relative;
+            return result;
+        }
         members.push_back(member);
     }
     if (members.empty()) {
         result.error = L"Update pack has no extractable add paths";
         return result;
+    }
+
+    for (const auto& [relative, target] : removeTargets) {
+        if (GetFileAttributesW(target.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            if (onLog) {
+                onLog(L"Update pack remove skip (missing): " + relative);
+            }
+            // Still drop empty parents left behind by earlier partial removes.
+            PruneEmptyParentDirs(target, rootFull, onLog);
+            continue;
+        }
+        if (!DeletePathRecursive(target, rootFull)) {
+            result.error = L"Failed to remove path from drive: " + relative;
+            return result;
+        }
+        if (onLog) {
+            onLog(L"Update pack removed: " + relative);
+        }
+        PruneEmptyParentDirs(target, rootFull, onLog);
     }
 
     if (onLog) {

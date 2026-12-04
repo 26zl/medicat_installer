@@ -204,8 +204,8 @@ MediCatArchiveInfo InspectSplitArchive(const std::wstring& firstVolumePath) {
 bool VerifySolidMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release, std::wstring& error,
                     const FileHashProgressFn& onProgress) {
     if (!MediCatReleaseHasMd5(release)) {
-        info.state = MediCatArchiveState::Verified;
-        return true;
+        error = L"No pinned MD5 for this MediCat release";
+        return false;
     }
 
     std::string md5Hex;

@@ -795,24 +795,19 @@ bool App::PrepareUpdatePackManifest(const std::wstring& packBrowse, std::wstring
     mergedManifestPath.clear();
     error.clear();
 
-    const UpdatePackResolveResult resolved = ResolveUpdatePackPath(root_, packBrowse);
-    for (const std::wstring& candidate : resolved.candidates) {
-        log_->Debug(L"Update pack candidate: " + candidate);
-    }
-    if (!resolved.found || resolved.path.empty()) {
+    if (packBrowse.empty()) {
         return true;
+    }
+    const UpdatePackResolveResult resolved = ResolveUpdatePackPath(packBrowse);
+    if (!resolved.found) {
+        error = L"Update pack not found or not named MediCat.USB.*.update.7z: " + packBrowse;
+        return false;
     }
 
     const std::wstring workDir = JoinPath(GetMedicatTempDir(), L"update_pack_meta");
     const std::wstring packLog = GetLogFilePath(L"update_pack.log");
     UpdatePackInfo info;
     if (!LoadUpdatePackInfo(sevenZa_, resolved.path, workDir, info, error, packLog)) {
-        if (packBrowse.empty()) {
-            // Auto-discovered pack that fails validation: skip rather than hard-fail verify-only.
-            log_->Error(L"Ignoring invalid auto-discovered update pack: " + error);
-            error.clear();
-            return true;
-        }
         return false;
     }
 
@@ -830,13 +825,14 @@ bool App::ApplySelectedUpdatePack(const std::wstring& drive, const std::wstring&
     mergedManifestPath.clear();
     error.clear();
 
-    const UpdatePackResolveResult resolved = ResolveUpdatePackPath(root_, packBrowse);
-    for (const std::wstring& candidate : resolved.candidates) {
-        log_->Debug(L"Update pack candidate: " + candidate);
-    }
-    if (!resolved.found || resolved.path.empty()) {
-        log_->Info(L"No update pack selected or discovered; skipping");
+    if (packBrowse.empty()) {
+        log_->Info(L"No update pack chosen; skipping");
         return true;
+    }
+    const UpdatePackResolveResult resolved = ResolveUpdatePackPath(packBrowse);
+    if (!resolved.found) {
+        error = L"Update pack not found or not named MediCat.USB.*.update.7z: " + packBrowse;
+        return false;
     }
 
     const std::wstring workDir = JoinPath(GetMedicatTempDir(), L"update_pack_apply");
@@ -1420,10 +1416,16 @@ void App::OnApplyUpdatePack() {
     }
 
     const std::wstring packBrowse = gui_.UpdatePackPath();
-    const UpdatePackResolveResult resolved = ResolveUpdatePackPath(root_, packBrowse);
-    if (!resolved.found || resolved.path.empty()) {
+    if (packBrowse.empty()) {
         gui_.ShowMessageDialog(i18n::Tr(L"messages.update_pack_none_found"), i18n::Tr(L"titles.update_pack_none_found"),
                                MessageDialogKind::Warning);
+        installing_ = false;
+        return;
+    }
+    const UpdatePackResolveResult resolved = ResolveUpdatePackPath(packBrowse);
+    if (!resolved.found) {
+        gui_.ShowMessageDialog(i18n::Tr(L"messages.update_pack_invalid", L"File not found: " + packBrowse),
+                               i18n::Tr(L"titles.update_pack_invalid"), MessageDialogKind::Warning);
         installing_ = false;
         return;
     }

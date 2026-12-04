@@ -29,7 +29,6 @@ struct UpdatePackInfo {
 struct UpdatePackResolveResult {
     bool found = false;
     std::wstring path;
-    std::vector<std::wstring> candidates;
 };
 
 struct UpdatePackApplyResult {
@@ -41,12 +40,14 @@ struct UpdatePackApplyResult {
     std::wstring workDir;
 };
 
-// Discover MediCat.USB.*update.7z beside exe, then offline/. Newest LastWriteTime wins.
-UpdatePackResolveResult ResolveUpdatePackPath(const std::wstring& installerRoot,
-                                             const std::wstring& browseOverride = L"");
+// Only a pack chosen in this run is used; nothing beside the exe or in the offline folder is picked up.
+// found is false for an empty path, a missing file or a name other than MediCat.USB.*.update.7z.
+UpdatePackResolveResult ResolveUpdatePackPath(const std::wstring& chosenPath);
 
 bool MatchesUpdatePackGlob(const std::wstring& fileName);
 
+// Refuses any remove[], add[] or manifest entry that is not a plain path on the drive (see
+// IsSafePackRelPath in update_pack.cpp) and any contentRoot other than ".".
 bool ParseUpdatePackInfoJson(const std::string& jsonUtf8, UpdatePackInfo& info, std::wstring& error);
 
 // Extract info.json (+ optional full validation of manifest fingerprint / members).
@@ -58,7 +59,8 @@ bool ValidateUpdatePackInfo(const UpdatePackInfo& info, const std::wstring& work
                             std::wstring& error);
 
 // Delete remove[] paths on the drive, extract add[] straight onto the drive (temp only for
-// info.json / manifest), leave manifest in workDir.
+// info.json / manifest), leave manifest in workDir. Every delete and extract target must resolve
+// strictly under driveRoot with no junction or symbolic link on the way.
 UpdatePackApplyResult ApplyUpdatePack(
     const std::wstring& sevenZipExe, const std::wstring& archivePath, const std::wstring& driveRoot,
     const std::wstring& workDir, ProgressCallback onProgress,

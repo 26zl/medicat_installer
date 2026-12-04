@@ -62,7 +62,7 @@ private:
     DiagnosticContext BuildDiagnosticContext() const;
     VerificationOutcome VerifyDriveFiles(const std::wstring& drive, bool showFileProgress = true,
                                          const std::wstring& manifestOverride = L"");
-    // Resolve optional update pack and build a merged MD5 manifest for verify. empty packBrowse = auto-discover.
+    // Build a merged MD5 manifest for verify from the pack chosen with Browse in this run; empty packBrowse = no pack.
     bool PrepareUpdatePackManifest(const std::wstring& packBrowse, std::wstring& mergedManifestPath,
                                    std::wstring& error);
     bool ApplySelectedUpdatePack(const std::wstring& drive, const std::wstring& packBrowse,

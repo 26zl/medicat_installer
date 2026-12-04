@@ -16,8 +16,8 @@ namespace medicat {
 struct MediCatReleaseInfo {
     const wchar_t* version = nullptr;          // e.g. L"v21.12"
     const wchar_t* archiveFileName = nullptr;  // e.g. L"MediCat.USB.v21.12.7z"
-    uint64_t fullBytes = 0;                    // 0 = unknown size (skip min-size gate)
-    const char* md5 = nullptr;                 // empty/null = skip MD5 gate
+    uint64_t fullBytes = 0;
+    const char* md5 = nullptr;                 // 32 hex digits
     const wchar_t* mirror1Url = nullptr;
     const wchar_t* mirror2Url = nullptr;
     const wchar_t* torrentUrl = nullptr;
@@ -28,13 +28,10 @@ struct MediCatReleaseInfo {
 
 // Known MediCat USB releases selectable in Advanced options. Defined in downloads.cpp from the
 // spec constants, which have internal linkage, so an inline table here could not point at them.
-extern const MediCatReleaseInfo kMediCatReleases[];
+// Every entry pins an MD5 and a size; downloads.cpp checks that at compile time.
+extern const MediCatReleaseInfo* const kMediCatReleases;
 extern const size_t kMediCatReleaseCount;
 inline constexpr size_t kDefaultMediCatReleaseIndex = 0;
-
-// Optional update pack beside the exe / offline (e.g. MediCat.USB.v26.12.update.7z).
-// Must end with ".update.7z" — not the base archive or Google Drive *.zip.00x volumes.
-constexpr wchar_t kMediCatUpdatePackGlob[] = L"MediCat.USB.*.update.7z";
 
 inline bool HasReleaseUrl(const wchar_t* url) {
     return url != nullptr && url[0] != L'\0';
@@ -67,8 +64,21 @@ inline uint64_t MediCatReleaseMinBytes(const MediCatReleaseInfo& release) {
     return release.fullBytes * 95 / 100;
 }
 
-inline bool MediCatReleaseHasMd5(const MediCatReleaseInfo& release) {
-    return release.md5 != nullptr && release.md5[0] != '\0';
+constexpr bool MediCatReleaseHasMd5(const MediCatReleaseInfo& release) {
+    if (release.md5 == nullptr) {
+        return false;
+    }
+    for (size_t i = 0; i < 32; ++i) {
+        const char ch = release.md5[i];
+        if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F'))) {
+            return false;
+        }
+    }
+    return release.md5[32] == '\0';
+}
+
+constexpr bool MediCatReleaseIsPinned(const MediCatReleaseInfo& release) {
+    return release.fullBytes > 0 && MediCatReleaseHasMd5(release);
 }
 
 inline bool MediCatReleaseHasMirrors(const MediCatReleaseInfo& release) {

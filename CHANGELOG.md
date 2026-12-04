@@ -25,6 +25,7 @@ Versioned releases are `vX.Y.Z` tags on `main`; CI publishes each on the [Releas
 
 ### Added
 
+- Windows installer, from upstream: a release selector and an optional update pack (`MediCat.USB.*.update.7z`) in Advanced options, a **Re-extract** button for the files the last verification failed on, and a holiday theme. An update pack is used only when it was chosen with Browse in the same run, never by `/install` or `/verify`; it is applied after the extract or on its own with **Apply**, its `info.json` may only name plain paths on the drive, and every file it removes or extracts must lie on the drive with no junction or symbolic link on the way. The release selector offers only releases whose MD5 and size the spec pins.
 - Versioned releases: pushing a `vX.Y.Z` tag builds the installers with that version and publishes a GitHub release with both exes, the Linux script and `SHA256SUMS.txt` (procedure in `CONTRIBUTING.md`); the rolling `latest` release is unchanged.
 - Unit tests for the Python tools in `tests/python/`, run by CI.
 - `CONTRIBUTING.md`, `CHANGELOG.md` and `.editorconfig`.

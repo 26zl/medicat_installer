@@ -3866,7 +3866,7 @@ void Gui::UpdateUpdatePackPathDisplay() {
         return;
     }
     if (updatePackPath_.empty()) {
-        SetWindowTextW(updatePackEdit_, i18n::Tr(L"ui.update_pack_auto").c_str());
+        SetWindowTextW(updatePackEdit_, i18n::Tr(L"ui.update_pack_none").c_str());
     } else {
         SetWindowTextW(updatePackEdit_, ShortDisplayPath(updatePackPath_, 64).c_str());
     }

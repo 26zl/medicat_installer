@@ -160,9 +160,9 @@ public:
     bool VentoyGptChecked() const;
     bool ShowAllDrivesChecked() const;
     std::wstring PinnedVentoyVersion() const;
-    // Selected MediCat release id from Advanced dropdown (e.g. L"21.12").
+    // Selected MediCat release id from Advanced dropdown (e.g. L"v21.12").
     std::wstring SelectedReleaseVersion() const;
-    // Empty = auto-discover MediCat.USB.*update.7z; otherwise explicit browse path.
+    // Pack chosen with Browse in this run; empty = no pack (none is picked up automatically).
     std::wstring UpdatePackPath() const;
     HWND Hwnd() const { return hwnd_; }
 
