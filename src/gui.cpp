@@ -9,6 +9,7 @@
 #include "resource.h"
 #include "sim_fail.h"
 #include "theme.h"
+#include "update_pack.h"
 #include "util.h"
 #include "ventoy.h"
 
@@ -20,8 +21,10 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <thread>
 
@@ -60,6 +63,7 @@ constexpr int kInstallBtnHeight = 44;
 constexpr int kInstallBtnWidth = 252;
 constexpr int kActionBtnGap = 10;
 constexpr int kVerifyBtnWidth = kContentWidth - kInstallBtnWidth - kActionBtnGap;
+constexpr int kSecondaryActionBtnWidth = (kContentWidth - kActionBtnGap) / 2;
 constexpr int kOpenLogBtnWidth = 150;
 constexpr int kProgressBarWidth = kContentWidth - kOpenLogBtnWidth - kActionBtnGap;
 constexpr int kProgressHeight = 28;
@@ -79,8 +83,16 @@ constexpr int kBottomChrome = 28;
 constexpr int kArchiveLabelHeight = 36;
 constexpr int kDownloadBtnHeight = 28;
 constexpr int kDownloadBtnGap = 8;
-constexpr int kArchivePanelHeight =
-    kArchiveLabelHeight + 3 * kDownloadBtnHeight + 2 * kDownloadBtnGap + 10;
+constexpr int kUnreliableLabelHeight = 16;
+constexpr int kUnreliableSectionGap = 6;
+// Rows: mirrors, torrent/magnet, UNRELIABLE label, Drive/Mega, Browse archive.
+constexpr int kArchivePanelHeight = kArchiveLabelHeight + kDownloadBtnHeight + kDownloadBtnGap + kDownloadBtnHeight +
+                                    kUnreliableSectionGap + kUnreliableLabelHeight + kDownloadBtnGap +
+                                    kDownloadBtnHeight + kDownloadBtnGap + kDownloadBtnHeight + 10;
+constexpr int kUpdatePackRowHeight = 52;
+constexpr int kUpdatePackBtnWidth = 72;
+constexpr int kUpdatePackBtnGap = 6;
+constexpr int kReleaseVersionRowHeight = 32;
 
 struct MainContentLayout {
     int contentTop = 0;
@@ -89,10 +101,13 @@ struct MainContentLayout {
     int formatY = 0;
     int ventoyActionY = 0;
     int advancedY = 0;
+    int releaseVersionY = 0;
     int pinVentoyY = 0;
     int ventoySecureBootY = 0;
     int gptY = 0;
+    int updatePackY = 0;
     int installY = 0;
+    int secondaryActionY = 0;
     int progressY = 0;
     int openLogY = 0;
     int statusBarY = 0;
@@ -109,14 +124,17 @@ MainContentLayout ComputeMainContentLayout(const bool expanded, const bool archi
     layout.formatY = layout.showAllDrivesY + 28;
     layout.ventoyActionY = layout.formatY + 30;
     layout.advancedY = layout.ventoyActionY + 30;
-    layout.pinVentoyY = layout.advancedY + 28;
+    layout.releaseVersionY = layout.advancedY + 28;
+    layout.pinVentoyY = layout.releaseVersionY + kReleaseVersionRowHeight;
     layout.ventoySecureBootY = layout.pinVentoyY + 28;
     layout.gptY = layout.ventoySecureBootY + 30;
+    layout.updatePackY = layout.gptY + kCheckboxRowHeight;
 
     const int optionsBottom =
-        expanded ? (layout.gptY + kCheckboxRowHeight) : (layout.advancedY + kCheckboxRowHeight);
+        expanded ? (layout.updatePackY + kUpdatePackRowHeight) : (layout.advancedY + kCheckboxRowHeight);
     layout.installY = optionsBottom + kSectionGap;
-    layout.progressY = layout.installY + kInstallBtnHeight + kActionRowGap;
+    layout.secondaryActionY = layout.installY + kInstallBtnHeight + kActionRowGap;
+    layout.progressY = layout.secondaryActionY + kInstallBtnHeight + kActionRowGap;
     layout.openLogY = layout.progressY + (kProgressHeight - kOpenLogBtnHeight) / 2;
     layout.statusBarY = layout.progressY + kProgressRowHeight + 8;
     layout.manualInstallY = layout.statusBarY + kStatusBarHeight + kManualInstallGap;
@@ -208,6 +226,16 @@ constexpr int kStatusBarId = 1012;
 constexpr int kVentoySecureBootCheckId = 1013;
 constexpr int kVentoyGptCheckId = 1014;
 constexpr int kVerifyFilesBtnId = 1015;
+constexpr int kReextractBtnId = 1044;
+constexpr int kUpdateBtnId = 1045;
+// Update-pack / archive browse IDs must stay unique on the main window.
+// (1031 was previously shared by Browse Archive + Update Pack Browse, so picking a
+// split .zip.00x archive silently became the "update pack" path.)
+constexpr int kUpdatePackBrowseBtnId = 1040;
+constexpr int kUpdatePackClearBtnId = 1041;
+constexpr int kUpdatePackEditId = 1042;
+constexpr int kUpdatePackApplyBtnId = 1043;
+constexpr int kReleaseVersionComboId = 1035;
 constexpr int kDownloadMirror1BtnId = 1020;
 constexpr int kDownloadMirror2BtnId = 1021;
 constexpr int kDownloadGoogleDriveBtnId = 1022;
@@ -225,6 +253,17 @@ constexpr int kDebugMenuLast = kDebugMenuBase + static_cast<int>(SimulatedFailur
 constexpr int kDebugSafetyBase = 4100;
 constexpr int kDebugSafetyLast =
     kDebugSafetyBase + static_cast<int>(DebugSafetyMenuId::SkipPresenceCheck);
+constexpr int kDebugUiSectionMenuBase = 4200;
+constexpr int kDebugDownloadAutoId = kDebugUiSectionMenuBase;
+constexpr int kDebugDownloadForceShowId = kDebugUiSectionMenuBase + 1;
+constexpr int kDebugDownloadForceHideId = kDebugUiSectionMenuBase + 2;
+constexpr int kDebugMenuCommandLast = kDebugDownloadForceHideId;
+
+enum class DebugUiSectionForce {
+    Auto = 0,
+    ForceShow = 1,
+    ForceHide = 2,
+};
 constexpr int kCreditsIntroId = 1130;
 constexpr int kCreditsSevenZipBtnId = 1131;
 constexpr int kCreditsVentoyBtnId = 1132;
@@ -247,15 +286,19 @@ constexpr int kMsgDialogNoBtnId = 1146;
 constexpr UINT_PTR kUiRefreshTimerId = 1;
 constexpr UINT_PTR kArchiveCheckTimerId = 2;
 constexpr UINT_PTR kDriveRefreshTimerId = 3;
+constexpr UINT_PTR kSnowTimerId = 5;
 constexpr UINT kUiRefreshIntervalMs = 250;
 constexpr UINT kArchiveCheckIntervalMs = 3000;
 constexpr UINT kDriveDebounceMs = 500;
-constexpr int kDownloadGridBtnWidth = (kContentWidth - 2 * kDownloadBtnGap) / 3;
+constexpr UINT kSnowIntervalMs = 33;
+constexpr int kSnowFlakeCount = 70;
+constexpr int kDownloadMirrorBtnWidth = (kContentWidth - kDownloadBtnGap) / 2;
 constexpr wchar_t kFileLogWindowClass[] = L"MedicatFileLogWindow";
 constexpr wchar_t kCreditsWindowClass[] = L"MedicatCreditsWindow";
 constexpr wchar_t kReExtractWindowClass[] = L"MedicatReExtractWindow";
 constexpr wchar_t kScrollableTextPaneClass[] = L"MedicatScrollableTextPane";
 constexpr wchar_t kMessageDialogWindowClass[] = L"MedicatMessageDialogWindow";
+constexpr wchar_t kSnowOverlayClass[] = L"MedicatSnowOverlay";
 constexpr int kMsgDialogClientWidth = 480;
 constexpr int kMsgDialogMinClientHeight = 220;
 constexpr int kMsgDialogMaxMessageHeight = 240;
@@ -830,6 +873,7 @@ struct GlowButtonState {
     bool hovered = false;
     bool pressed = false;
     bool primary = false;
+    bool comingSoon = false;
     HICON icon = nullptr;
     bool iconFullBleed = false;
 };
@@ -843,7 +887,7 @@ void PaintGlowButtonClient(const HWND hwnd, const HDC hdc, const GlowButtonState
     GetClientRect(hwnd, &rc);
 
     theme::ButtonState btnState = theme::ButtonState::Normal;
-    if (!IsWindowEnabled(hwnd)) {
+    if (!IsWindowEnabled(hwnd) || state->comingSoon) {
         btnState = theme::ButtonState::Disabled;
     } else if (state->pressed) {
         btnState = theme::ButtonState::Pressed;
@@ -861,9 +905,26 @@ void PaintGlowButtonClient(const HWND hwnd, const HDC hdc, const GlowButtonState
     }
 
     wchar_t text[256]{};
-    GetWindowTextW(hwnd, text, static_cast<int>(std::size(text)));
-    const HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+    HFONT font = reinterpret_cast<HFONT>(SendMessageW(hwnd, WM_GETFONT, 0, 0));
+    HFONT italicFont = nullptr;
+    if (state->comingSoon && state->hovered) {
+        const std::wstring soon = i18n::Tr(L"ui.update_soon");
+        wcsncpy_s(text, soon.c_str(), _TRUNCATE);
+        LOGFONTW lf{};
+        if (font && GetObjectW(font, sizeof(lf), &lf)) {
+            lf.lfItalic = TRUE;
+            italicFont = CreateFontIndirectW(&lf);
+            if (italicFont) {
+                font = italicFont;
+            }
+        }
+    } else {
+        GetWindowTextW(hwnd, text, static_cast<int>(std::size(text)));
+    }
     theme::PaintFlatButton(hdc, rc, text, font, style, btnState);
+    if (italicFont) {
+        DeleteObject(italicFont);
+    }
 }
 
 LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp, const LPARAM lp) {
@@ -894,7 +955,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
             }
             return 0;
         case WM_LBUTTONDOWN:
-            if (IsWindowEnabled(hwnd)) {
+            if (IsWindowEnabled(hwnd) && !state->comingSoon) {
                 state->pressed = true;
                 SetCapture(hwnd);
                 if (!state->iconFullBleed) {
@@ -911,7 +972,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
             if (!state->iconFullBleed) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
-            if (wasPressed && IsWindowEnabled(hwnd)) {
+            if (wasPressed && IsWindowEnabled(hwnd) && !state->comingSoon) {
                 POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
                 RECT rc{};
                 GetClientRect(hwnd, &rc);
@@ -924,7 +985,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
             return 0;
         }
         case WM_KEYDOWN:
-            if ((wp == VK_SPACE || wp == VK_RETURN) && IsWindowEnabled(hwnd)) {
+            if ((wp == VK_SPACE || wp == VK_RETURN) && IsWindowEnabled(hwnd) && !state->comingSoon) {
                 state->pressed = true;
                 if (!state->iconFullBleed) {
                     InvalidateRect(hwnd, nullptr, FALSE);
@@ -938,7 +999,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
                 if (!state->iconFullBleed) {
                     InvalidateRect(hwnd, nullptr, FALSE);
                 }
-                if (IsWindowEnabled(hwnd)) {
+                if (IsWindowEnabled(hwnd) && !state->comingSoon) {
                     const int id = GetDlgCtrlID(hwnd);
                     SendMessageW(GetParent(hwnd), WM_COMMAND, MAKEWPARAM(id, BN_CLICKED),
                                  reinterpret_cast<LPARAM>(hwnd));
@@ -951,7 +1012,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
         case WM_CAPTURECHANGED:
             return 0;
         case WM_SETCURSOR:
-            if (LOWORD(lp) == HTCLIENT && IsWindowEnabled(hwnd)) {
+            if (LOWORD(lp) == HTCLIENT && IsWindowEnabled(hwnd) && !state->comingSoon) {
                 SetCursor(LoadCursor(nullptr, IDC_HAND));
                 return TRUE;
             }
@@ -1003,6 +1064,19 @@ void SubclassGlowButton(HWND hwnd, const bool primary) {
     state->original = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
         hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(GlowButtonProc)));
     SetPropW(hwnd, L"MedicatGlowBtn", state);
+}
+
+void SetGlowButtonComingSoon(const HWND hwnd, const bool comingSoon) {
+    auto* state = reinterpret_cast<GlowButtonState*>(GetPropW(hwnd, L"MedicatGlowBtn"));
+    if (!state) {
+        return;
+    }
+    if (state->comingSoon == comingSoon) {
+        return;
+    }
+    state->comingSoon = comingSoon;
+    state->pressed = false;
+    InvalidateRect(hwnd, nullptr, FALSE);
 }
 
 void SetGlowButtonPrimary(const HWND hwnd, const bool primary) {
@@ -1119,6 +1193,35 @@ void SubclassFlatCheckbox(const HWND hwnd) {
     SetPropW(hwnd, L"MedicatFlatCheck", state);
 }
 
+LRESULT CALLBACK SnowOverlayProc(const HWND hwnd, const UINT msg, const WPARAM wp, const LPARAM lp) {
+    switch (msg) {
+        case WM_NCHITTEST:
+            return HTTRANSPARENT;
+        case WM_PAINT: {
+            PAINTSTRUCT ps{};
+            BeginPaint(hwnd, &ps);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        case WM_ERASEBKGND:
+            return 1;
+        default:
+            break;
+    }
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+bool RegisterSnowOverlayClass(const HINSTANCE instance) {
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = SnowOverlayProc;
+    wc.hInstance = instance;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    wc.hbrBackground = nullptr;
+    wc.lpszClassName = kSnowOverlayClass;
+    return RegisterClassExW(&wc) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+
 }  // namespace
 
 LRESULT CALLBACK Gui::ProgressBarProc(const HWND hwnd, const UINT msg, const WPARAM wp, const LPARAM lp) {
@@ -1195,6 +1298,7 @@ bool Gui::Create(HINSTANCE instance) {
     RegisterClassExW(&reExtractWc);
 
     RegisterScrollableTextPaneClass(instance);
+    RegisterSnowOverlayClass(instance);
 
     WNDCLASSEXW messageDialogWc{};
     messageDialogWc.cbSize = sizeof(messageDialogWc);
@@ -1216,7 +1320,11 @@ bool Gui::Create(HINSTANCE instance) {
     helpGateWc.lpszClassName = kHelpGateWindowClass;
     RegisterClassExW(&helpGateWc);
 
-    const std::wstring windowTitle = i18n::Tr(L"ui.form_title", InstallerVersionWide());
+    const std::wstring windowTitle =
+        i18n::Tr(theme::IsHolidayThemeActive() ? L"ui.form_title_holiday" : L"ui.form_title",
+                 InstallerVersionWide());
+    // No WS_CLIPCHILDREN: holiday snow is painted on the parent and must show through
+    // transparent labels/checkbox padding behind the opaque controls.
     hwnd_ = CreateWindowExW(
         0, cls, windowTitle.c_str(),
         WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
@@ -1240,6 +1348,10 @@ int Gui::Run() {
 void Gui::SetInstallHandler(InstallHandler handler) { onInstall_ = std::move(handler); }
 
 void Gui::SetVerifyHandler(InstallHandler handler) { onVerify_ = std::move(handler); }
+
+void Gui::SetReExtractHandler(InstallHandler handler) { onReExtract_ = std::move(handler); }
+
+void Gui::SetApplyUpdatePackHandler(InstallHandler handler) { onApplyUpdatePack_ = std::move(handler); }
 
 void Gui::SetLogHandler(std::function<void(const std::wstring&)> handler) { onLog_ = std::move(handler); }
 
@@ -1355,7 +1467,7 @@ void Gui::SetBusy(const bool busy, const BusyProgressMode progressMode) {
         busyProgressMode_ = progressMode;
         EnableWindow(pinVentoyCheck_, FALSE);
         EnableWindow(ventoyVersionCombo_, FALSE);
-        UpdateVerifyFilesButton();
+        UpdateActionButtons();
         if (progressMode == BusyProgressMode::FileLog || progressMode == BusyProgressMode::Verify) {
             SelectFileLogTab(TabFromBusyMode());
             OpenFileLogWindow();
@@ -1374,7 +1486,7 @@ void Gui::SetBusy(const bool busy, const BusyProgressMode progressMode) {
             fileLogActiveTab_ = FileLogTab::Installer;
             RefreshFileLogWindowTitle();
         }
-        UpdateVerifyFilesButton();
+        UpdateActionButtons();
         if (pendingDriveRefresh_) {
             pendingDriveRefresh_ = false;
             RefreshDrives(true);
@@ -1433,7 +1545,8 @@ void Gui::NotifyExtractProgress(const int percent, const std::wstring& file, con
         }
         pendingPercent_ = 0;
         pendingResetLog_ = true;
-        return;
+        // Fall through so a seed line (e.g. "Please wait...") can land in the same flush
+        // and the file log never paints blank between reset and the next progress post.
     }
 
     pendingPercent_ = percent;
@@ -1521,7 +1634,11 @@ void Gui::StartMirrorDownload(const std::wstring& url, const std::wstring& mirro
 }
 
 void Gui::StartTorrentDownload() {
-    StartArchiveDownload(kDownloadTorrentUrl, i18n::Tr(L"ui.download_torrent"), true);
+    const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+    if (!HasReleaseUrl(release.torrentUrl)) {
+        return;
+    }
+    StartArchiveDownload(release.torrentUrl, i18n::Tr(L"ui.download_torrent"), true);
 }
 
 void Gui::StartArchiveDownload(const std::wstring& url, const std::wstring& sourceName, const bool torrent) {
@@ -1529,7 +1646,16 @@ void Gui::StartArchiveDownload(const std::wstring& url, const std::wstring& sour
         return;
     }
 
-    const std::wstring destination = JoinPath(GetExeDirectory(), kMediCatArchiveFileName);
+    const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+    if (url.empty() || !release.archiveFileName) {
+        downloadingArchive_ = false;
+        ShowMessageDialog(i18n::Tr(L"messages.archive_not_found", release.archiveFileName
+                                                                     ? release.archiveFileName
+                                                                     : kMediCatArchiveFileName),
+                          i18n::Tr(L"titles.archive_not_found"), MessageDialogKind::Warning);
+        return;
+    }
+    const std::wstring destination = JoinPath(GetExeDirectory(), release.archiveFileName);
     const std::wstring tempPath = torrent ? destination : (destination + L".part");
     const uint64_t partialSize = GetFileSizeBytes(tempPath);
     const bool resuming = partialSize > 0 || (torrent && FileExists(tempPath + L".aria2"));
@@ -3588,7 +3714,9 @@ void Gui::ShowDone(const bool success, const std::wstring& message, const std::w
     downloadingArchive_ = false;
     SetBusy(false);
     if (success && message.empty()) {
-        const std::wstring archivePath = JoinPath(GetExeDirectory(), kMediCatArchiveFileName);
+        const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+        const std::wstring archivePath =
+            JoinPath(GetExeDirectory(), release.archiveFileName ? release.archiveFileName : kMediCatArchiveFileName);
         WIN32_FILE_ATTRIBUTE_DATA info{};
         uint64_t size = 0;
         if (GetFileAttributesExW(archivePath.c_str(), GetFileExInfoStandard, &info)) {
@@ -3701,6 +3829,93 @@ std::wstring Gui::PinnedVentoyVersion() const {
     return ventoyVersions_[static_cast<size_t>(idx)];
 }
 
+std::wstring Gui::UpdatePackPath() const {
+    return updatePackPath_;
+}
+
+std::wstring Gui::SelectedReleaseVersion() const {
+    if (!releaseVersionCombo_ || !IsWindow(releaseVersionCombo_)) {
+        return DefaultMediCatRelease().version;
+    }
+    const int idx = static_cast<int>(SendMessageW(releaseVersionCombo_, CB_GETCURSEL, 0, 0));
+    if (idx < 0 || static_cast<size_t>(idx) >= kMediCatReleaseCount) {
+        return DefaultMediCatRelease().version;
+    }
+    return kMediCatReleases[static_cast<size_t>(idx)].version;
+}
+
+void Gui::PopulateReleaseVersionCombo() {
+    if (!releaseVersionCombo_ || !IsWindow(releaseVersionCombo_)) {
+        return;
+    }
+    SendMessageW(releaseVersionCombo_, CB_RESETCONTENT, 0, 0);
+    for (size_t i = 0; i < kMediCatReleaseCount; ++i) {
+        SendMessageW(releaseVersionCombo_, CB_ADDSTRING, 0,
+                     reinterpret_cast<LPARAM>(kMediCatReleases[i].version));
+    }
+    SendMessageW(releaseVersionCombo_, CB_SETCURSEL, static_cast<WPARAM>(kDefaultMediCatReleaseIndex), 0);
+}
+
+void Gui::OnReleaseVersionChanged() {
+    UpdateArchivePanel();
+    RefreshArchivePanelLabel();
+}
+
+void Gui::UpdateUpdatePackPathDisplay() {
+    if (!updatePackEdit_ || !IsWindow(updatePackEdit_)) {
+        return;
+    }
+    if (updatePackPath_.empty()) {
+        SetWindowTextW(updatePackEdit_, i18n::Tr(L"ui.update_pack_auto").c_str());
+    } else {
+        SetWindowTextW(updatePackEdit_, ShortDisplayPath(updatePackPath_, 64).c_str());
+    }
+}
+
+void Gui::BrowseUpdatePack() {
+    wchar_t fileBuf[MAX_PATH]{};
+    const std::wstring title = i18n::Tr(L"titles.update_pack_browse");
+    OPENFILENAMEW ofn{};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = hwnd_;
+    ofn.lpstrFile = fileBuf;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrFilter =
+        L"MediCat update pack (*.update.7z)\0*.update.7z\0"
+        L"7-Zip Archive (*.7z)\0*.7z\0"
+        L"All Files (*.*)\0*.*\0";
+    ofn.nFilterIndex = 1;
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER;
+    ofn.lpstrTitle = title.c_str();
+    if (!GetOpenFileNameW(&ofn)) {
+        return;
+    }
+    const std::wstring selected = fileBuf;
+    const auto slash = selected.find_last_of(L"\\/");
+    const std::wstring name = (slash == std::wstring::npos) ? selected : selected.substr(slash + 1);
+    if (!MatchesUpdatePackGlob(name)) {
+        ShowMessageDialog(
+            i18n::Tr(L"messages.update_pack_invalid",
+                     L"Expected MediCat.USB.*.update.7z (for example MediCat.USB.v26.12.update.7z).\n"
+                     L"Split Google Drive volumes (*.zip.001-.006) and the base MediCat archive are not update packs."),
+            i18n::Tr(L"titles.update_pack_invalid"), MessageDialogKind::Warning);
+        return;
+    }
+    updatePackPath_ = selected;
+    UpdateUpdatePackPathDisplay();
+}
+
+void Gui::ClearUpdatePack() {
+    updatePackPath_.clear();
+    UpdateUpdatePackPathDisplay();
+}
+
+void Gui::ApplyUpdatePackClicked() {
+    if (onApplyUpdatePack_) {
+        onApplyUpdatePack_();
+    }
+}
+
 void Gui::EnsureVentoyVersionsLoaded() {
     if (ventoyVersionsLoading_) {
         return;
@@ -3784,17 +3999,29 @@ void Gui::UpdateAdvancedControls() {
     const bool pin = expanded && PinVentoyVersionChecked();
     const bool interactive = IsWindowEnabled(advancedCheck_);
 
+    ShowWindow(releaseVersionLabel_, expanded ? SW_SHOW : SW_HIDE);
+    ShowWindow(releaseVersionCombo_, expanded ? SW_SHOW : SW_HIDE);
     ShowWindow(pinVentoyCheck_, expanded ? SW_SHOW : SW_HIDE);
     ShowWindow(ventoySecureBootCheck_, expanded ? SW_SHOW : SW_HIDE);
     ShowWindow(ventoyGptCheck_, expanded ? SW_SHOW : SW_HIDE);
     ShowWindow(ventoyVersionCombo_, pin ? SW_SHOW : SW_HIDE);
+    ShowWindow(updatePackLabel_, expanded ? SW_SHOW : SW_HIDE);
+    ShowWindow(updatePackEdit_, expanded ? SW_SHOW : SW_HIDE);
+    ShowWindow(updatePackBrowseBtn_, expanded ? SW_SHOW : SW_HIDE);
+    ShowWindow(updatePackClearBtn_, expanded ? SW_SHOW : SW_HIDE);
+    ShowWindow(updatePackApplyBtn_, expanded ? SW_SHOW : SW_HIDE);
+    EnableWindow(releaseVersionCombo_, expanded && interactive);
     EnableWindow(pinVentoyCheck_, expanded && interactive);
     EnableWindow(ventoySecureBootCheck_, expanded && interactive);
     EnableWindow(ventoyGptCheck_, expanded && interactive);
     EnableWindow(ventoyVersionCombo_, pin && interactive);
+    EnableWindow(updatePackBrowseBtn_, expanded && interactive);
+    EnableWindow(updatePackClearBtn_, expanded && interactive);
+    EnableWindow(updatePackApplyBtn_, expanded && interactive);
 
     if (expanded) {
         EnsureVentoyVersionsLoaded();
+        UpdateUpdatePackPathDisplay();
     }
 
     LayoutMainContent();
@@ -3806,11 +4033,12 @@ std::wstring Gui::EffectiveArchivePath() const {
     if (!archiveOverridePath_.empty()) {
         return NormalizeMediCatArchivePath(archiveOverridePath_);
     }
-    return ResolveMediCatArchivePath(GetExeDirectory());
+    return ResolveMediCatArchivePath(GetExeDirectory(), ResolveMediCatRelease(SelectedReleaseVersion()));
 }
 
 bool Gui::IsArchiveAvailable() const {
-    const MediCatArchiveInfo info = InspectMediCatArchive(EffectiveArchivePath());
+    const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+    const MediCatArchiveInfo info = InspectMediCatArchive(EffectiveArchivePath(), release);
     return info.state == MediCatArchiveState::SizeOk || info.state == MediCatArchiveState::Verified;
 }
 
@@ -3819,10 +4047,23 @@ void Gui::RefreshArchivePanelLabel() {
         return;
     }
 
-    const MediCatArchiveInfo info = InspectMediCatArchive(EffectiveArchivePath());
+    const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+    const MediCatArchiveInfo info = InspectMediCatArchive(EffectiveArchivePath(), release);
     const wchar_t* labelKey =
         info.state == MediCatArchiveState::Incomplete ? L"ui.archive_incomplete" : L"ui.archive_missing";
-    SetWindowTextW(archiveMissingLabel_, i18n::Tr(labelKey).c_str());
+    SetWindowTextW(archiveMissingLabel_, i18n::Tr(labelKey, release.archiveFileName).c_str());
+}
+
+bool Gui::EffectiveArchiveMissing(const bool realMissing) const {
+    switch (static_cast<DebugUiSectionForce>(downloadSectionForce_)) {
+        case DebugUiSectionForce::ForceShow:
+            return true;
+        case DebugUiSectionForce::ForceHide:
+            return false;
+        case DebugUiSectionForce::Auto:
+        default:
+            return realMissing;
+    }
 }
 
 void Gui::BrowseForArchive() {
@@ -3852,7 +4093,7 @@ void Gui::BrowseForArchive() {
     const std::wstring selected = NormalizeMediCatArchivePath(fileBuf);
     archiveOverridePath_ = selected;
 
-    const MediCatArchiveInfo info = InspectMediCatArchive(selected);
+    const MediCatArchiveInfo info = InspectMediCatArchive(selected, ResolveMediCatRelease(SelectedReleaseVersion()));
     UpdateArchivePanel();
 
     if (info.state == MediCatArchiveState::SizeOk || info.state == MediCatArchiveState::Verified) {
@@ -3868,26 +4109,48 @@ void Gui::BrowseForArchive() {
 }
 
 void Gui::UpdateArchivePanel() {
-    const MediCatArchiveInfo info = InspectMediCatArchive(EffectiveArchivePath());
-    const bool missing = info.state == MediCatArchiveState::Missing || info.state == MediCatArchiveState::Incomplete;
-    if (missing == archiveMissing_) {
-        if (missing) {
-            RefreshArchivePanelLabel();
-        }
-        return;
-    }
-
+    const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+    const MediCatArchiveInfo info = InspectMediCatArchive(EffectiveArchivePath(), release);
+    const bool realMissing =
+        info.state == MediCatArchiveState::Missing || info.state == MediCatArchiveState::Incomplete;
+    const bool missing = EffectiveArchiveMissing(realMissing);
+    const bool changed = missing != archiveMissing_;
     archiveMissing_ = missing;
     RefreshArchivePanelLabel();
-    const int show = missing ? SW_SHOW : SW_HIDE;
-    for (HWND control : {archiveMissingLabel_, downloadMirror1Btn_, downloadMirror2Btn_, downloadTorrentBtn_,
-                         downloadMagnetBtn_, downloadGoogleDriveBtn_, downloadMegaBtn_, browseArchiveBtn_}) {
-        if (control && IsWindow(control)) {
-            ShowWindow(control, show);
+    if (changed) {
+        const int show = missing ? SW_SHOW : SW_HIDE;
+        for (HWND control : {archiveMissingLabel_, downloadMirror1Btn_, downloadMirror2Btn_, downloadTorrentBtn_,
+                             downloadMagnetBtn_, downloadUnreliableLabel_, downloadGoogleDriveBtn_, downloadMegaBtn_,
+                             browseArchiveBtn_}) {
+            if (control && IsWindow(control)) {
+                ShowWindow(control, show);
+            }
         }
     }
 
-    LayoutMainContent();
+    const bool canDownload = missing;
+    if (downloadMirror1Btn_ && IsWindow(downloadMirror1Btn_)) {
+        EnableWindow(downloadMirror1Btn_, canDownload && HasReleaseUrl(release.mirror1Url));
+    }
+    if (downloadMirror2Btn_ && IsWindow(downloadMirror2Btn_)) {
+        EnableWindow(downloadMirror2Btn_, canDownload && HasReleaseUrl(release.mirror2Url));
+    }
+    if (downloadTorrentBtn_ && IsWindow(downloadTorrentBtn_)) {
+        EnableWindow(downloadTorrentBtn_, canDownload && HasReleaseUrl(release.torrentUrl));
+    }
+    if (downloadMagnetBtn_ && IsWindow(downloadMagnetBtn_)) {
+        EnableWindow(downloadMagnetBtn_, canDownload && HasReleaseUrl(release.magnetUrl));
+    }
+    if (downloadGoogleDriveBtn_ && IsWindow(downloadGoogleDriveBtn_)) {
+        EnableWindow(downloadGoogleDriveBtn_, canDownload && HasReleaseUrl(release.googleDriveUrl));
+    }
+    if (downloadMegaBtn_ && IsWindow(downloadMegaBtn_)) {
+        EnableWindow(downloadMegaBtn_, canDownload && HasReleaseUrl(release.megaUrl));
+    }
+
+    if (changed) {
+        LayoutMainContent();
+    }
 }
 
 void Gui::LayoutMainContent() {
@@ -3902,8 +4165,7 @@ void Gui::LayoutMainContent() {
     const int verifyBtnX = contentLeft + kInstallBtnWidth + kActionBtnGap;
     const int progressBarWidth = kContentWidth - kOpenLogBtnWidth - kActionBtnGap;
     const int openLogBtnX = contentLeft + progressBarWidth + kActionBtnGap;
-    const int col2X = contentLeft + kDownloadGridBtnWidth + kDownloadBtnGap;
-    const int col3X = col2X + kDownloadGridBtnWidth + kDownloadBtnGap;
+    const int mirror2X = contentLeft + kDownloadMirrorBtnWidth + kDownloadBtnGap;
 
     if (archiveMissing_) {
         if (archiveMissingLabel_ && IsWindow(archiveMissingLabel_)) {
@@ -3913,34 +4175,40 @@ void Gui::LayoutMainContent() {
 
         const int row1Y = kContentTop + kArchiveLabelHeight;
         const int row2Y = row1Y + kDownloadBtnHeight + kDownloadBtnGap;
-        const int row3Y = row2Y + kDownloadBtnHeight + kDownloadBtnGap;
+        const int unreliableLabelY = row2Y + kDownloadBtnHeight + kUnreliableSectionGap;
+        const int row3Y = unreliableLabelY + kUnreliableLabelHeight + kDownloadBtnGap;
+        const int row4Y = row3Y + kDownloadBtnHeight + kDownloadBtnGap;
 
         if (downloadMirror1Btn_ && IsWindow(downloadMirror1Btn_)) {
-            SetWindowPos(downloadMirror1Btn_, nullptr, contentLeft, row1Y, kDownloadGridBtnWidth, kDownloadBtnHeight,
+            SetWindowPos(downloadMirror1Btn_, nullptr, contentLeft, row1Y, kDownloadMirrorBtnWidth, kDownloadBtnHeight,
                          SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (downloadMirror2Btn_ && IsWindow(downloadMirror2Btn_)) {
-            SetWindowPos(downloadMirror2Btn_, nullptr, col2X, row1Y, kDownloadGridBtnWidth, kDownloadBtnHeight,
+            SetWindowPos(downloadMirror2Btn_, nullptr, mirror2X, row1Y, kDownloadMirrorBtnWidth, kDownloadBtnHeight,
                          SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (downloadTorrentBtn_ && IsWindow(downloadTorrentBtn_)) {
-            SetWindowPos(downloadTorrentBtn_, nullptr, col3X, row1Y, kDownloadGridBtnWidth, kDownloadBtnHeight,
+            SetWindowPos(downloadTorrentBtn_, nullptr, contentLeft, row2Y, kDownloadMirrorBtnWidth, kDownloadBtnHeight,
                          SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (downloadMagnetBtn_ && IsWindow(downloadMagnetBtn_)) {
-            SetWindowPos(downloadMagnetBtn_, nullptr, contentLeft, row2Y, kDownloadGridBtnWidth, kDownloadBtnHeight,
+            SetWindowPos(downloadMagnetBtn_, nullptr, mirror2X, row2Y, kDownloadMirrorBtnWidth, kDownloadBtnHeight,
                          SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (downloadUnreliableLabel_ && IsWindow(downloadUnreliableLabel_)) {
+            SetWindowPos(downloadUnreliableLabel_, nullptr, contentLeft, unreliableLabelY, kContentWidth,
+                         kUnreliableLabelHeight, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (downloadGoogleDriveBtn_ && IsWindow(downloadGoogleDriveBtn_)) {
-            SetWindowPos(downloadGoogleDriveBtn_, nullptr, col2X, row2Y, kDownloadGridBtnWidth, kDownloadBtnHeight,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
+            SetWindowPos(downloadGoogleDriveBtn_, nullptr, contentLeft, row3Y, kDownloadMirrorBtnWidth,
+                         kDownloadBtnHeight, SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (downloadMegaBtn_ && IsWindow(downloadMegaBtn_)) {
-            SetWindowPos(downloadMegaBtn_, nullptr, col3X, row2Y, kDownloadGridBtnWidth, kDownloadBtnHeight,
+            SetWindowPos(downloadMegaBtn_, nullptr, mirror2X, row3Y, kDownloadMirrorBtnWidth, kDownloadBtnHeight,
                          SWP_NOZORDER | SWP_NOACTIVATE);
         }
         if (browseArchiveBtn_ && IsWindow(browseArchiveBtn_)) {
-            SetWindowPos(browseArchiveBtn_, nullptr, contentLeft, row3Y, kContentWidth, kDownloadBtnHeight,
+            SetWindowPos(browseArchiveBtn_, nullptr, contentLeft, row4Y, kContentWidth, kDownloadBtnHeight,
                          SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
@@ -3967,6 +4235,14 @@ void Gui::LayoutMainContent() {
         SetWindowPos(advancedCheck_, nullptr, contentLeft, layout.advancedY, 260, kCheckboxRowHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    if (releaseVersionLabel_ && IsWindow(releaseVersionLabel_)) {
+        SetWindowPos(releaseVersionLabel_, nullptr, contentLeft + 20, layout.releaseVersionY + 4, 160, 20,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (releaseVersionCombo_ && IsWindow(releaseVersionCombo_)) {
+        SetWindowPos(releaseVersionCombo_, nullptr, contentLeft + 190, layout.releaseVersionY, 200, 300,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
     if (pinVentoyCheck_ && IsWindow(pinVentoyCheck_)) {
         SetWindowPos(pinVentoyCheck_, nullptr, contentLeft + 20, layout.pinVentoyY, 260, kCheckboxRowHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
@@ -3983,6 +4259,29 @@ void Gui::LayoutMainContent() {
         SetWindowPos(ventoyGptCheck_, nullptr, contentLeft + 20, layout.gptY, kContentWidth - 20, kCheckboxRowHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    if (updatePackLabel_ && IsWindow(updatePackLabel_)) {
+        SetWindowPos(updatePackLabel_, nullptr, contentLeft + 20, layout.updatePackY, kContentWidth - 20, 18,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (updatePackEdit_ && IsWindow(updatePackEdit_)) {
+        const int editWidth = kContentWidth - 20 - (3 * kUpdatePackBtnWidth) - (3 * kUpdatePackBtnGap);
+        SetWindowPos(updatePackEdit_, nullptr, contentLeft + 20, layout.updatePackY + 20, editWidth, 24,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+        const int browseX = contentLeft + 20 + editWidth + kUpdatePackBtnGap;
+        if (updatePackBrowseBtn_ && IsWindow(updatePackBrowseBtn_)) {
+            SetWindowPos(updatePackBrowseBtn_, nullptr, browseX, layout.updatePackY + 20, kUpdatePackBtnWidth, 24,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (updatePackClearBtn_ && IsWindow(updatePackClearBtn_)) {
+            SetWindowPos(updatePackClearBtn_, nullptr, browseX + kUpdatePackBtnWidth + kUpdatePackBtnGap,
+                         layout.updatePackY + 20, kUpdatePackBtnWidth, 24, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        if (updatePackApplyBtn_ && IsWindow(updatePackApplyBtn_)) {
+            SetWindowPos(updatePackApplyBtn_, nullptr,
+                         browseX + 2 * (kUpdatePackBtnWidth + kUpdatePackBtnGap), layout.updatePackY + 20,
+                         kUpdatePackBtnWidth, 24, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
     if (installBtn_ && IsWindow(installBtn_)) {
         SetWindowPos(installBtn_, nullptr, contentLeft, layout.installY, kInstallBtnWidth, kInstallBtnHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
@@ -3992,6 +4291,15 @@ void Gui::LayoutMainContent() {
         SetWindowPos(verifyFilesBtn_, nullptr, verifyBtnX, layout.installY, kVerifyBtnWidth, kInstallBtnHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
     }
+    if (reextractBtn_ && IsWindow(reextractBtn_)) {
+        SetWindowPos(reextractBtn_, nullptr, contentLeft, layout.secondaryActionY, kSecondaryActionBtnWidth,
+                     kInstallBtnHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (updateBtn_ && IsWindow(updateBtn_)) {
+        SetWindowPos(updateBtn_, nullptr, contentLeft + kSecondaryActionBtnWidth + kActionBtnGap,
+                     layout.secondaryActionY, kSecondaryActionBtnWidth, kInstallBtnHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    UpdateActionButtons();
     if (progressBar_ && IsWindow(progressBar_)) {
         SetWindowPos(progressBar_, nullptr, contentLeft, layout.progressY, progressBarWidth, kProgressHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
@@ -4058,6 +4366,7 @@ void Gui::LayoutMainContent() {
     }
 
     LayoutHeader();
+    LayoutHolidaySnowOverlay();
 }
 
 LRESULT CALLBACK Gui::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -4114,11 +4423,18 @@ LRESULT CALLBACK Gui::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (wp == kDriveRefreshTimerId) {
                 KillTimer(hwnd, kDriveRefreshTimerId);
                 self->OnDebouncedDriveChange();
+            } else if (wp == kSnowTimerId) {
+                self->TickHolidaySnow();
             }
             return 0;
         case WM_SIZE:
             self->LayoutHeader();
+            self->LayoutHolidaySnowOverlay();
             return 0;
+        case WM_MOVE:
+        case WM_MOVING:
+            self->LayoutHolidaySnowOverlay();
+            break;
         case WM_LBUTTONUP:
             if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) {
                 const int x = GET_X_LPARAM(lp);
@@ -4241,6 +4557,8 @@ LRESULT CALLBACK Gui::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_DESTROY:
             KillTimer(hwnd, kArchiveCheckTimerId);
             KillTimer(hwnd, kDriveRefreshTimerId);
+            KillTimer(hwnd, kSnowTimerId);
+            self->ShutdownHolidaySnow();
             if (self->fileLogWindow_ && IsWindow(self->fileLogWindow_)) {
                 DestroyWindow(self->fileLogWindow_);
             }
@@ -4303,7 +4621,7 @@ void Gui::OnCreate(HWND hwnd) {
         kHeaderTitleX, kHeaderTitleY, kHeaderTitleWidth, 28, hwnd, nullptr, instance_, nullptr);
 
     archiveMissingLabel_ = CreateWindowW(
-        L"STATIC", i18n::Tr(L"ui.archive_missing").c_str(),
+        L"STATIC", i18n::Tr(L"ui.archive_missing", DefaultMediCatRelease().archiveFileName).c_str(),
         WS_CHILD | SS_LEFT | SS_LEFTNOWORDWRAP,
         kMargin, kContentTop, kContentWidth, kArchiveLabelHeight, hwnd, nullptr, instance_, nullptr);
 
@@ -4315,17 +4633,21 @@ void Gui::OnCreate(HWND hwnd) {
     };
 
     downloadMirror1Btn_ =
-        createDownloadBtn(kDownloadMirror1BtnId, i18n::Tr(L"ui.download_mirror_1").c_str(), kDownloadGridBtnWidth);
+        createDownloadBtn(kDownloadMirror1BtnId, i18n::Tr(L"ui.download_mirror_1").c_str(), kDownloadMirrorBtnWidth);
     downloadMirror2Btn_ =
-        createDownloadBtn(kDownloadMirror2BtnId, i18n::Tr(L"ui.download_mirror_2").c_str(), kDownloadGridBtnWidth);
+        createDownloadBtn(kDownloadMirror2BtnId, i18n::Tr(L"ui.download_mirror_2").c_str(), kDownloadMirrorBtnWidth);
     downloadTorrentBtn_ =
-        createDownloadBtn(kDownloadTorrentBtnId, i18n::Tr(L"ui.download_torrent").c_str(), kDownloadGridBtnWidth);
+        createDownloadBtn(kDownloadTorrentBtnId, i18n::Tr(L"ui.download_torrent").c_str(), kDownloadMirrorBtnWidth);
     downloadMagnetBtn_ =
-        createDownloadBtn(kDownloadMagnetBtnId, i18n::Tr(L"ui.download_magnet").c_str(), kDownloadGridBtnWidth);
+        createDownloadBtn(kDownloadMagnetBtnId, i18n::Tr(L"ui.download_magnet").c_str(), kDownloadMirrorBtnWidth);
+    downloadUnreliableLabel_ = CreateWindowW(
+        L"STATIC", i18n::Tr(L"ui.download_unreliable").c_str(),
+        WS_CHILD | SS_LEFT | SS_LEFTNOWORDWRAP | SS_NOPREFIX,
+        0, 0, kContentWidth, kUnreliableLabelHeight, hwnd, nullptr, instance_, nullptr);
     downloadGoogleDriveBtn_ = createDownloadBtn(kDownloadGoogleDriveBtnId, i18n::Tr(L"ui.download_google_drive").c_str(),
-                                                kDownloadGridBtnWidth);
+                                                kDownloadMirrorBtnWidth);
     downloadMegaBtn_ =
-        createDownloadBtn(kDownloadMegaBtnId, i18n::Tr(L"ui.download_mega").c_str(), kDownloadGridBtnWidth);
+        createDownloadBtn(kDownloadMegaBtnId, i18n::Tr(L"ui.download_mega").c_str(), kDownloadMirrorBtnWidth);
     browseArchiveBtn_ =
         createDownloadBtn(kBrowseArchiveBtnId, i18n::Tr(L"ui.browse_archive").c_str(), kContentWidth);
 
@@ -4366,6 +4688,18 @@ void Gui::OnCreate(HWND hwnd) {
         kMargin, initialLayout.advancedY, 260, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAdvancedCheckId)), instance_, nullptr);
 
+    releaseVersionLabel_ = CreateWindowW(
+        L"STATIC", i18n::Tr(L"ui.release_version_label").c_str(),
+        WS_CHILD | SS_LEFT | SS_NOPREFIX,
+        kMargin + 20, initialLayout.releaseVersionY + 4, 160, 20, hwnd, nullptr, instance_, nullptr);
+
+    releaseVersionCombo_ = CreateWindowW(
+        WC_COMBOBOXW, nullptr,
+        CBS_DROPDOWNLIST | WS_CHILD | WS_VSCROLL,
+        kMargin + 190, initialLayout.releaseVersionY, 200, 300, hwnd,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kReleaseVersionComboId)), instance_, nullptr);
+    PopulateReleaseVersionCombo();
+
     pinVentoyCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.pin_ventoy_version").c_str(),
         WS_CHILD | BS_AUTOCHECKBOX | BS_MULTILINE,
@@ -4391,6 +4725,35 @@ void Gui::OnCreate(HWND hwnd) {
         kMargin + 20, initialLayout.gptY, kContentWidth - 20, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kVentoyGptCheckId)), instance_, nullptr);
 
+    updatePackLabel_ = CreateWindowW(
+        L"STATIC", i18n::Tr(L"ui.update_pack_label").c_str(),
+        WS_CHILD | SS_LEFT | SS_NOPREFIX,
+        kMargin + 20, initialLayout.updatePackY, kContentWidth - 20, 18, hwnd, nullptr, instance_, nullptr);
+
+    updatePackEdit_ = CreateWindowW(
+        L"EDIT", L"",
+        WS_CHILD | ES_READONLY | ES_AUTOHSCROLL | WS_BORDER,
+        kMargin + 20, initialLayout.updatePackY + 20, 300, 24, hwnd,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kUpdatePackEditId)), instance_, nullptr);
+
+    updatePackBrowseBtn_ = CreateWindowW(
+        L"BUTTON", i18n::Tr(L"ui.update_pack_browse").c_str(),
+        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP,
+        kMargin + 330, initialLayout.updatePackY + 20, kUpdatePackBtnWidth, 24, hwnd,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kUpdatePackBrowseBtnId)), instance_, nullptr);
+
+    updatePackClearBtn_ = CreateWindowW(
+        L"BUTTON", i18n::Tr(L"ui.update_pack_clear").c_str(),
+        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP,
+        kMargin + 410, initialLayout.updatePackY + 20, kUpdatePackBtnWidth, 24, hwnd,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kUpdatePackClearBtnId)), instance_, nullptr);
+
+    updatePackApplyBtn_ = CreateWindowW(
+        L"BUTTON", i18n::Tr(L"ui.update_pack_apply").c_str(),
+        WS_CHILD | BS_PUSHBUTTON | WS_TABSTOP,
+        kMargin + 490, initialLayout.updatePackY + 20, kUpdatePackBtnWidth, 24, hwnd,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kUpdatePackApplyBtnId)), instance_, nullptr);
+
     installBtn_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.install_button").c_str(),
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
@@ -4402,7 +4765,19 @@ void Gui::OnCreate(HWND hwnd) {
         WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
         kMargin + kInstallBtnWidth + kActionBtnGap, initialLayout.installY, kVerifyBtnWidth, kInstallBtnHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kVerifyFilesBtnId)), instance_, nullptr);
-    UpdateVerifyFilesButton();
+
+    reextractBtn_ = CreateWindowW(
+        L"BUTTON", i18n::Tr(L"ui.reextract_button").c_str(),
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+        kMargin, initialLayout.secondaryActionY, kSecondaryActionBtnWidth, kInstallBtnHeight, hwnd,
+        reinterpret_cast<HMENU>(static_cast<INT_PTR>(kReextractBtnId)), instance_, nullptr);
+
+    updateBtn_ = CreateWindowW(
+        L"BUTTON", i18n::Tr(L"ui.update_button").c_str(),
+        WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP,
+        kMargin + kSecondaryActionBtnWidth + kActionBtnGap, initialLayout.secondaryActionY, kSecondaryActionBtnWidth,
+        kInstallBtnHeight, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kUpdateBtnId)), instance_, nullptr);
+    UpdateActionButtons();
 
     progressBar_ = CreateWindowW(
         PROGRESS_CLASSW, nullptr,
@@ -4460,23 +4835,27 @@ void Gui::OnCreate(HWND hwnd) {
 
     for (HWND child :
          {languageCombo_, titleLabel_, versionLabel_, archiveMissingLabel_, downloadMirror1Btn_, downloadMirror2Btn_,
-          downloadTorrentBtn_, downloadMagnetBtn_, downloadGoogleDriveBtn_, downloadMegaBtn_, browseArchiveBtn_,
-          driveLabel_, driveCombo_,
-          showAllDrivesCheck_, formatCheck_, ventoyActionCheck_, advancedCheck_, pinVentoyCheck_,
-          ventoySecureBootCheck_, ventoyGptCheck_, ventoyVersionCombo_, installBtn_, verifyFilesBtn_,
-          openLogBtn_, manualInstallBtn_, creditsBtn_, discordFooterBtn_, feedbackBtn_, progressBar_, statusBar_}) {
+          downloadTorrentBtn_, downloadMagnetBtn_, downloadUnreliableLabel_, downloadGoogleDriveBtn_, downloadMegaBtn_,
+          browseArchiveBtn_, driveLabel_, driveCombo_, showAllDrivesCheck_, formatCheck_, ventoyActionCheck_,
+          advancedCheck_, releaseVersionLabel_, releaseVersionCombo_, pinVentoyCheck_, ventoySecureBootCheck_,
+          ventoyGptCheck_, ventoyVersionCombo_, updatePackLabel_, updatePackEdit_, updatePackBrowseBtn_,
+          updatePackClearBtn_, updatePackApplyBtn_, installBtn_, verifyFilesBtn_, reextractBtn_, updateBtn_, openLogBtn_,
+          manualInstallBtn_, creditsBtn_, discordFooterBtn_, feedbackBtn_, progressBar_, statusBar_}) {
         if (child && IsWindow(child)) {
             SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(uiFont), TRUE);
         }
     }
     SendMessageW(titleLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
     SendMessageW(versionLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(subtitleFont), TRUE);
+    SendMessageW(downloadUnreliableLabel_, WM_SETFONT, reinterpret_cast<WPARAM>(subtitleFont), TRUE);
 
     theme::EnableDarkMode(hwnd);
     theme::EnableDarkModeRecursive(hwnd);
 
     SubclassGlowButton(installBtn_, true);
     SubclassGlowButton(verifyFilesBtn_, false);
+    SubclassGlowButton(reextractBtn_, false);
+    SubclassGlowButton(updateBtn_, false);
     SubclassGlowButton(openLogBtn_, false);
     SubclassGlowButton(manualInstallBtn_, false);
     SubclassGlowButton(creditsBtn_, false);
@@ -4489,6 +4868,9 @@ void Gui::OnCreate(HWND hwnd) {
     SubclassGlowButton(downloadGoogleDriveBtn_, false);
     SubclassGlowButton(downloadMegaBtn_, false);
     SubclassGlowButton(browseArchiveBtn_, false);
+    SubclassGlowButton(updatePackBrowseBtn_, false);
+    SubclassGlowButton(updatePackClearBtn_, false);
+    SubclassGlowButton(updatePackApplyBtn_, false);
 
     for (const HWND checkbox : {formatCheck_, ventoyActionCheck_, showAllDrivesCheck_, advancedCheck_, pinVentoyCheck_,
                                 ventoySecureBootCheck_, ventoyGptCheck_}) {
@@ -4496,12 +4878,233 @@ void Gui::OnCreate(HWND hwnd) {
         InvalidateRect(checkbox, nullptr, TRUE);
     }
 
+    UpdateUpdatePackPathDisplay();
     UpdateAdvancedControls();
     LayoutHeader();
     UpdateArchivePanel();
     LayoutMainContent();
     SetTimer(hwnd_, kArchiveCheckTimerId, kArchiveCheckIntervalMs, nullptr);
     RefreshTranslatedUi();
+    InitHolidaySnow();
+}
+
+void Gui::ReleaseHolidaySnowBuffer() {
+    if (snowMemDc_) {
+        if (snowOldBmp_) {
+            SelectObject(snowMemDc_, snowOldBmp_);
+            snowOldBmp_ = nullptr;
+        }
+        DeleteDC(snowMemDc_);
+        snowMemDc_ = nullptr;
+    }
+    if (snowDib_) {
+        DeleteObject(snowDib_);
+        snowDib_ = nullptr;
+    }
+    snowBits_ = nullptr;
+    snowBufW_ = 0;
+    snowBufH_ = 0;
+}
+
+void Gui::ShutdownHolidaySnow() {
+    KillTimer(hwnd_, kSnowTimerId);
+    if (snowOverlay_ && IsWindow(snowOverlay_)) {
+        DestroyWindow(snowOverlay_);
+    }
+    snowOverlay_ = nullptr;
+    snowFlakes_.clear();
+    ReleaseHolidaySnowBuffer();
+}
+
+bool Gui::EnsureHolidaySnowBuffer(const int width, const int height) {
+    if (width <= 0 || height <= 0) {
+        return false;
+    }
+    if (snowMemDc_ && snowDib_ && snowBits_ && snowBufW_ == width && snowBufH_ == height) {
+        return true;
+    }
+
+    ReleaseHolidaySnowBuffer();
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = width;
+    bmi.bmiHeader.biHeight = -height;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    HDC screenDc = GetDC(nullptr);
+    snowDib_ = CreateDIBSection(screenDc, &bmi, DIB_RGB_COLORS, &snowBits_, nullptr, 0);
+    snowMemDc_ = CreateCompatibleDC(screenDc);
+    ReleaseDC(nullptr, screenDc);
+
+    if (!snowDib_ || !snowBits_ || !snowMemDc_) {
+        ReleaseHolidaySnowBuffer();
+        return false;
+    }
+
+    snowOldBmp_ = reinterpret_cast<HBITMAP>(SelectObject(snowMemDc_, snowDib_));
+    snowBufW_ = width;
+    snowBufH_ = height;
+    return true;
+}
+
+void Gui::InitHolidaySnow() {
+    ShutdownHolidaySnow();
+    if (!hwnd_ || !theme::IsHolidayThemeActive()) {
+        return;
+    }
+
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    const int width = std::max(1L, rc.right - rc.left);
+    const int height = std::max(1L, rc.bottom - rc.top);
+    if (!EnsureHolidaySnowBuffer(width, height)) {
+        return;
+    }
+
+    POINT origin{0, 0};
+    ClientToScreen(hwnd_, &origin);
+
+    // Owned popup layered window is more reliable than a layered WS_CHILD.
+    snowOverlay_ = CreateWindowExW(
+        WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kSnowOverlayClass, L"",
+        WS_POPUP | WS_VISIBLE, origin.x, origin.y, width, height, hwnd_, nullptr, instance_, nullptr);
+    if (!snowOverlay_) {
+        ReleaseHolidaySnowBuffer();
+        return;
+    }
+
+    std::mt19937 rng{std::random_device{}()};
+    std::uniform_real_distribution<float> xDist(0.0f, static_cast<float>(width));
+    std::uniform_real_distribution<float> yDist(0.0f, static_cast<float>(height));
+    std::uniform_real_distribution<float> speedDist(0.7f, 2.4f);
+    std::uniform_real_distribution<float> driftDist(0.2f, 1.1f);
+    std::uniform_real_distribution<float> phaseDist(0.0f, 6.28318f);
+    std::uniform_real_distribution<float> sizeDist(1.6f, 4.0f);
+    std::uniform_int_distribution<int> shadeDist(150, 230);
+
+    snowFlakes_.resize(static_cast<size_t>(kSnowFlakeCount));
+    for (auto& flake : snowFlakes_) {
+        flake.x = xDist(rng);
+        flake.y = yDist(rng);
+        flake.speed = speedDist(rng);
+        flake.drift = driftDist(rng);
+        flake.phase = phaseDist(rng);
+        flake.size = sizeDist(rng);
+        flake.shade = static_cast<BYTE>(shadeDist(rng));
+    }
+
+    PresentHolidaySnowOverlay(true);
+    SetTimer(hwnd_, kSnowTimerId, kSnowIntervalMs, nullptr);
+}
+
+void Gui::LayoutHolidaySnowOverlay() {
+    if (!hwnd_ || !snowOverlay_ || !IsWindow(snowOverlay_)) {
+        return;
+    }
+
+    RECT rc{};
+    GetClientRect(hwnd_, &rc);
+    const int width = std::max(1L, rc.right - rc.left);
+    const int height = std::max(1L, rc.bottom - rc.top);
+    const bool resized = width != snowBufW_ || height != snowBufH_;
+    if (resized && !EnsureHolidaySnowBuffer(width, height)) {
+        return;
+    }
+
+    PresentHolidaySnowOverlay(resized);
+}
+
+void Gui::TickHolidaySnow() {
+    if (!hwnd_ || snowFlakes_.empty() || !snowOverlay_ || !IsWindow(snowOverlay_) || snowBufW_ <= 0 ||
+        snowBufH_ <= 0) {
+        return;
+    }
+
+    const float width = static_cast<float>(snowBufW_);
+    const float height = static_cast<float>(snowBufH_);
+
+    for (auto& flake : snowFlakes_) {
+        flake.phase += 0.045f * flake.drift;
+        flake.y += flake.speed;
+        flake.x += std::sinf(flake.phase) * flake.drift * 0.55f;
+        if (flake.y - flake.size > height) {
+            flake.y = -flake.size - 2.0f;
+            flake.x += width * 0.37f;
+            flake.x -= width * std::floor(flake.x / width);
+            if (flake.x < 0.0f) {
+                flake.x += width;
+            }
+        }
+        if (flake.x < -4.0f) {
+            flake.x = width + 2.0f;
+        } else if (flake.x > width + 4.0f) {
+            flake.x = -2.0f;
+        }
+    }
+
+    PresentHolidaySnowOverlay(true);
+}
+
+void Gui::PresentHolidaySnowOverlay(const bool redrawFlakes) {
+    if (!snowOverlay_ || !IsWindow(snowOverlay_) || !snowMemDc_ || !snowBits_ || snowBufW_ <= 0 ||
+        snowBufH_ <= 0) {
+        return;
+    }
+
+    const int width = snowBufW_;
+    const int height = snowBufH_;
+
+    if (redrawFlakes) {
+        auto* pixels = static_cast<BYTE*>(snowBits_);
+        memset(pixels, 0, static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+
+        for (const auto& flake : snowFlakes_) {
+            const int radius = std::max(1, static_cast<int>(flake.size * 0.5f + 0.5f));
+            const int radiusSq = radius * radius;
+            const int cx = static_cast<int>(flake.x + 0.5f);
+            const int cy = static_cast<int>(flake.y + 0.5f);
+            const int minX = std::max(0, cx - radius);
+            const int maxX = std::min(width - 1, cx + radius);
+            const int minY = std::max(0, cy - radius);
+            const int maxY = std::min(height - 1, cy + radius);
+            const BYTE alpha = flake.shade;
+
+            for (int y = minY; y <= maxY; ++y) {
+                const int dy = y - cy;
+                const int dySq = dy * dy;
+                BYTE* row = pixels + (static_cast<size_t>(y) * static_cast<size_t>(width) +
+                                      static_cast<size_t>(minX)) *
+                                         4u;
+                for (int x = minX; x <= maxX; ++x, row += 4) {
+                    const int dx = x - cx;
+                    if (dx * dx + dySq > radiusSq) {
+                        continue;
+                    }
+                    // Buffer was cleared; direct premultiplied white write (overlap = last flake wins).
+                    row[0] = alpha;
+                    row[1] = alpha;
+                    row[2] = alpha;
+                    row[3] = alpha;
+                }
+            }
+        }
+    }
+
+    HDC screenDc = GetDC(nullptr);
+    POINT ptSrc{0, 0};
+    SIZE size{width, height};
+    POINT ptDst{0, 0};
+    ClientToScreen(hwnd_, &ptDst);
+
+    BLENDFUNCTION blend{};
+    blend.BlendOp = AC_SRC_OVER;
+    blend.SourceConstantAlpha = 255;
+    blend.AlphaFormat = AC_SRC_ALPHA;
+    UpdateLayeredWindow(snowOverlay_, screenDc, &ptDst, &size, snowMemDc_, &ptSrc, 0, &blend, ULW_ALPHA);
+    ReleaseDC(nullptr, screenDc);
 }
 
 void Gui::OnCommand(WPARAM wp, LPARAM lp) {
@@ -4512,7 +5115,7 @@ void Gui::OnCommand(WPARAM wp, LPARAM lp) {
         TryOpenDebugMenuFromLogoClick(reinterpret_cast<HWND>(lp));
         return;
     }
-    if (id >= kDebugMenuBase && id <= kDebugMenuLast) {
+    if (id >= kDebugMenuBase && id <= kDebugMenuCommandLast) {
         HandleDebugMenuCommand(id);
         return;
     }
@@ -4544,12 +5147,32 @@ void Gui::OnCommand(WPARAM wp, LPARAM lp) {
         UpdateAdvancedControls();
         return;
     }
+    if (id == kReleaseVersionComboId && code == CBN_SELCHANGE) {
+        OnReleaseVersionChanged();
+        return;
+    }
+    if (id == kUpdatePackBrowseBtnId) {
+        BrowseUpdatePack();
+        return;
+    }
+    if (id == kUpdatePackClearBtnId) {
+        ClearUpdatePack();
+        return;
+    }
+    if (id == kUpdatePackApplyBtnId) {
+        ApplyUpdatePackClicked();
+        return;
+    }
     if (id == kInstallBtnId && onInstall_) {
         onInstall_();
         return;
     }
     if (id == kVerifyFilesBtnId && onVerify_) {
         onVerify_();
+        return;
+    }
+    if (id == kReextractBtnId && onReExtract_) {
+        onReExtract_();
         return;
     }
     if (id == kOpenLogBtnId) {
@@ -4573,11 +5196,17 @@ void Gui::OnCommand(WPARAM wp, LPARAM lp) {
         return;
     }
     if (id == kDownloadMirror1BtnId) {
-        StartMirrorDownload(kDownloadMirror1Url, i18n::Tr(L"ui.download_mirror_1"));
+        const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+        if (HasReleaseUrl(release.mirror1Url)) {
+            StartMirrorDownload(release.mirror1Url, i18n::Tr(L"ui.download_mirror_1"));
+        }
         return;
     }
     if (id == kDownloadMirror2BtnId) {
-        StartMirrorDownload(kDownloadMirror2Url, i18n::Tr(L"ui.download_mirror_2"));
+        const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+        if (HasReleaseUrl(release.mirror2Url)) {
+            StartMirrorDownload(release.mirror2Url, i18n::Tr(L"ui.download_mirror_2"));
+        }
         return;
     }
     if (id == kDownloadTorrentBtnId) {
@@ -4585,8 +5214,12 @@ void Gui::OnCommand(WPARAM wp, LPARAM lp) {
         return;
     }
     if (id == kDownloadMagnetBtnId) {
-        if (!OpenMagnetUrl(kDownloadMagnetUrl)) {
-            if (CopyTextToClipboard(hwnd_, kDownloadMagnetUrl)) {
+        const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+        if (!HasReleaseUrl(release.magnetUrl)) {
+            return;
+        }
+        if (!OpenMagnetUrl(release.magnetUrl)) {
+            if (CopyTextToClipboard(hwnd_, release.magnetUrl)) {
                 ShowMessageDialog(i18n::Tr(L"messages.magnet_copy_fallback"), i18n::Tr(L"ui.download_magnet"),
                                   MessageDialogKind::Info);
             } else {
@@ -4597,11 +5230,13 @@ void Gui::OnCommand(WPARAM wp, LPARAM lp) {
         return;
     }
     if (id == kDownloadGoogleDriveBtnId) {
-        OpenBrowserUrl(kDownloadGoogleDriveUrl);
+        const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+        OpenBrowserUrl(release.googleDriveUrl);
         return;
     }
     if (id == kDownloadMegaBtnId) {
-        OpenBrowserUrl(kDownloadMegaUrl);
+        const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+        OpenBrowserUrl(release.megaUrl);
         return;
     }
     if (id == kBrowseArchiveBtnId) {
@@ -4705,8 +5340,56 @@ void Gui::OpenDebugMenu(const int screenX, const int screenY) {
     AppendMenuW(menu, MF_STRING | MF_DISABLED, 0, L"Verify (next verify)");
     addItem(SimulatedFailure::VerificationFailed, L"Verification failed");
 
+    HMENU uiSections = CreatePopupMenu();
+    if (uiSections) {
+        const auto force = static_cast<DebugUiSectionForce>(downloadSectionForce_);
+        auto addForceItem = [&](const int commandId, const DebugUiSectionForce mode, const wchar_t* label) {
+            UINT flags = MF_STRING;
+            if (force == mode) {
+                flags |= MF_CHECKED;
+            }
+            AppendMenuW(uiSections, flags, commandId, label);
+        };
+        AppendMenuW(uiSections, MF_STRING | MF_DISABLED, 0, L"Download panel");
+        addForceItem(kDebugDownloadAutoId, DebugUiSectionForce::Auto, L"Auto (from archive)");
+        addForceItem(kDebugDownloadForceShowId, DebugUiSectionForce::ForceShow, L"Force show");
+        addForceItem(kDebugDownloadForceHideId, DebugUiSectionForce::ForceHide, L"Force hide");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(uiSections), L"UI sections");
+    }
+
     TrackPopupMenu(menu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RIGHTBUTTON, screenX, screenY, 0, hwnd_, nullptr);
     DestroyMenu(menu);
+}
+
+void Gui::ApplyDownloadSectionForce(const int forceMode) {
+    downloadSectionForce_ = forceMode;
+
+    // Mismatch archiveMissing_ against the new effective state so UpdateArchivePanel always
+    // reapplies show/hide + layout (needed when forcing the same visibility as before).
+    const MediCatReleaseInfo& release = ResolveMediCatRelease(SelectedReleaseVersion());
+    const MediCatArchiveInfo info = InspectMediCatArchive(EffectiveArchivePath(), release);
+    const bool realMissing =
+        info.state == MediCatArchiveState::Missing || info.state == MediCatArchiveState::Incomplete;
+    archiveMissing_ = !EffectiveArchiveMissing(realMissing);
+    UpdateArchivePanel();
+
+    if (onLog_) {
+        const wchar_t* label = L"Auto";
+        switch (static_cast<DebugUiSectionForce>(downloadSectionForce_)) {
+            case DebugUiSectionForce::ForceShow:
+                label = L"Force show";
+                break;
+            case DebugUiSectionForce::ForceHide:
+                label = L"Force hide";
+                break;
+            case DebugUiSectionForce::Auto:
+            default:
+                label = L"Auto";
+                break;
+        }
+        onLog_(std::wstring(L"[Debug] Download panel: ") + label);
+    }
 }
 
 void Gui::HandleDebugMenuCommand(const int id) {
@@ -4719,11 +5402,25 @@ void Gui::HandleDebugMenuCommand(const int id) {
         }
         return;
     }
+    if (id == kDebugDownloadAutoId) {
+        ApplyDownloadSectionForce(static_cast<int>(DebugUiSectionForce::Auto));
+        return;
+    }
+    if (id == kDebugDownloadForceShowId) {
+        ApplyDownloadSectionForce(static_cast<int>(DebugUiSectionForce::ForceShow));
+        return;
+    }
+    if (id == kDebugDownloadForceHideId) {
+        ApplyDownloadSectionForce(static_cast<int>(DebugUiSectionForce::ForceHide));
+        return;
+    }
 
     if (id == kDebugMenuBase) {
         ClearSimulatedFailure();
-    } else {
+    } else if (id >= kDebugMenuBase && id <= kDebugMenuLast) {
         SetActiveSimulatedFailure(static_cast<SimulatedFailure>(id - kDebugMenuBase));
+    } else {
+        return;
     }
 
     if (onLog_) {
@@ -4778,6 +5475,9 @@ void Gui::RefreshTranslatedUi() {
     if (advancedCheck_ && IsWindow(advancedCheck_)) {
         SetWindowTextW(advancedCheck_, i18n::Tr(L"ui.advanced_options").c_str());
     }
+    if (releaseVersionLabel_ && IsWindow(releaseVersionLabel_)) {
+        SetWindowTextW(releaseVersionLabel_, i18n::Tr(L"ui.release_version_label").c_str());
+    }
     if (pinVentoyCheck_ && IsWindow(pinVentoyCheck_)) {
         SetWindowTextW(pinVentoyCheck_, i18n::Tr(L"ui.pin_ventoy_version").c_str());
     }
@@ -4787,11 +5487,30 @@ void Gui::RefreshTranslatedUi() {
     if (ventoyGptCheck_ && IsWindow(ventoyGptCheck_)) {
         SetWindowTextW(ventoyGptCheck_, i18n::Tr(L"ui.ventoy_gpt_partition").c_str());
     }
+    if (updatePackLabel_ && IsWindow(updatePackLabel_)) {
+        SetWindowTextW(updatePackLabel_, i18n::Tr(L"ui.update_pack_label").c_str());
+    }
+    if (updatePackBrowseBtn_ && IsWindow(updatePackBrowseBtn_)) {
+        SetWindowTextW(updatePackBrowseBtn_, i18n::Tr(L"ui.update_pack_browse").c_str());
+    }
+    if (updatePackClearBtn_ && IsWindow(updatePackClearBtn_)) {
+        SetWindowTextW(updatePackClearBtn_, i18n::Tr(L"ui.update_pack_clear").c_str());
+    }
+    if (updatePackApplyBtn_ && IsWindow(updatePackApplyBtn_)) {
+        SetWindowTextW(updatePackApplyBtn_, i18n::Tr(L"ui.update_pack_apply").c_str());
+    }
+    UpdateUpdatePackPathDisplay();
     if (installBtn_ && IsWindow(installBtn_)) {
         SetWindowTextW(installBtn_, i18n::Tr(L"ui.install_button").c_str());
     }
     if (verifyFilesBtn_ && IsWindow(verifyFilesBtn_)) {
         SetWindowTextW(verifyFilesBtn_, i18n::Tr(L"ui.check_files_button").c_str());
+    }
+    if (reextractBtn_ && IsWindow(reextractBtn_)) {
+        SetWindowTextW(reextractBtn_, i18n::Tr(L"ui.reextract_button").c_str());
+    }
+    if (updateBtn_ && IsWindow(updateBtn_)) {
+        SetWindowTextW(updateBtn_, i18n::Tr(L"ui.update_button").c_str());
     }
     if (openLogBtn_ && IsWindow(openLogBtn_)) {
         SetWindowTextW(openLogBtn_, i18n::Tr(L"ui.open_file_log_button").c_str());
@@ -4822,6 +5541,9 @@ void Gui::RefreshTranslatedUi() {
     if (downloadMagnetBtn_ && IsWindow(downloadMagnetBtn_)) {
         SetWindowTextW(downloadMagnetBtn_, i18n::Tr(L"ui.download_magnet").c_str());
     }
+    if (downloadUnreliableLabel_ && IsWindow(downloadUnreliableLabel_)) {
+        SetWindowTextW(downloadUnreliableLabel_, i18n::Tr(L"ui.download_unreliable").c_str());
+    }
     if (downloadGoogleDriveBtn_ && IsWindow(downloadGoogleDriveBtn_)) {
         SetWindowTextW(downloadGoogleDriveBtn_, i18n::Tr(L"ui.download_google_drive").c_str());
     }
@@ -4839,12 +5561,14 @@ void Gui::RefreshTranslatedUi() {
         SetWindowTextW(versionLabel_, InstallerVersionLabel().c_str());
     }
 
-    for (HWND child : {titleLabel_, archiveMissingLabel_, downloadMirror1Btn_, downloadMirror2Btn_, downloadTorrentBtn_,
-                       downloadMagnetBtn_, downloadGoogleDriveBtn_, downloadMegaBtn_, browseArchiveBtn_, driveLabel_,
-                       driveCombo_,
-                       showAllDrivesCheck_, formatCheck_, ventoyActionCheck_, advancedCheck_, pinVentoyCheck_,
-                       ventoySecureBootCheck_, ventoyGptCheck_, installBtn_, verifyFilesBtn_, openLogBtn_, manualInstallBtn_, creditsBtn_, progressBar_, statusBar_,
-                       languageCombo_, versionLabel_}) {
+    for (HWND child :
+         {titleLabel_, archiveMissingLabel_, downloadMirror1Btn_, downloadMirror2Btn_, downloadTorrentBtn_,
+          downloadMagnetBtn_, downloadUnreliableLabel_, downloadGoogleDriveBtn_, downloadMegaBtn_, browseArchiveBtn_,
+          driveLabel_, driveCombo_, showAllDrivesCheck_, formatCheck_, ventoyActionCheck_, advancedCheck_,
+          releaseVersionLabel_, releaseVersionCombo_, pinVentoyCheck_, ventoySecureBootCheck_, ventoyGptCheck_,
+          updatePackLabel_, updatePackEdit_, updatePackBrowseBtn_, updatePackClearBtn_, updatePackApplyBtn_,
+          installBtn_, verifyFilesBtn_, openLogBtn_, manualInstallBtn_, creditsBtn_, progressBar_, statusBar_,
+          languageCombo_, versionLabel_}) {
         refreshControl(child);
     }
     LayoutMainContent();
@@ -5064,7 +5788,7 @@ void Gui::RefreshDriveVentoyStatus(const bool updateStatusBar) {
         hasLastMedicatLog_ = false;
         ventoyOnDrive_ = false;
         medicatOnDrive_ = false;
-        UpdateVerifyFilesButton();
+        UpdateActionButtons();
 
         if (drive != lastVentoyControlDrive_) {
             lastVentoyControlDrive_ = drive;
@@ -5072,14 +5796,15 @@ void Gui::RefreshDriveVentoyStatus(const bool updateStatusBar) {
         }
 
         if (updateStatusBar) {
-            SetStatusBar(i18n::Tr(L"status.status_ready"));
+            SetStatusBar(i18n::Tr(theme::IsHolidayThemeActive() ? L"status.status_ready_holiday"
+                                                                : L"status.status_ready"));
         }
         return;
     }
 
     // Disable verify until the async presence check finishes for this drive.
     medicatOnDrive_ = false;
-    UpdateVerifyFilesButton();
+    UpdateActionButtons();
 
     const uint64_t generation = ++ventoyStatusGeneration_;
     const HWND hwnd = hwnd_;
@@ -5111,7 +5836,7 @@ void Gui::ApplyVentoyStatus(VentoyStatusPayload* payload) {
     LogMedicatPresence(payload->drive, payload->medicatPresence);
     ventoyOnDrive_ = payload->detection.installed;
     medicatOnDrive_ = payload->medicatPresence.likelyInstalled;
-    UpdateVerifyFilesButton();
+    UpdateActionButtons();
 
     if (payload->drive != lastVentoyControlDrive_) {
         lastVentoyControlDrive_ = payload->drive;
@@ -5129,12 +5854,32 @@ void Gui::ApplyVentoyStatus(VentoyStatusPayload* payload) {
     }
 }
 
-void Gui::UpdateVerifyFilesButton() {
-    if (!verifyFilesBtn_ || !IsWindow(verifyFilesBtn_)) {
-        return;
-    }
+void Gui::UpdateActionButtons() {
     const bool busy = busyProgressMode_ != BusyProgressMode::None;
-    EnableWindow(verifyFilesBtn_, !busy && medicatOnDrive_);
+    if (verifyFilesBtn_ && IsWindow(verifyFilesBtn_)) {
+        EnableWindow(verifyFilesBtn_, !busy && medicatOnDrive_);
+    }
+
+    bool hasFailedList = false;
+    if (!busy && medicatOnDrive_ && !archiveMissing_ && !SelectedDrive().empty()) {
+        std::vector<std::wstring> failures;
+        if (ReadFailedFilesList(GetLogFilePath(L"failed_files.txt"), failures)) {
+            for (const auto& detail : failures) {
+                if (!RelativePathFromFailureDetail(detail).empty()) {
+                    hasFailedList = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (reextractBtn_ && IsWindow(reextractBtn_)) {
+        EnableWindow(reextractBtn_, hasFailedList);
+    }
+    if (updateBtn_ && IsWindow(updateBtn_)) {
+        // Stay mouse-interactive so hover can show italic "soon"; clicks are ignored.
+        EnableWindow(updateBtn_, !busy);
+        SetGlowButtonComingSoon(updateBtn_, true);
+    }
 }
 
 void Gui::RefreshDriveVentoyControls() {
