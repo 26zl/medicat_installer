@@ -1462,12 +1462,28 @@ function selectDisk() {
 		exit $ExitBadArgs
 	fi
 
+	refuseSystemDisk
+
 	local driveBytes
 	driveBytes=$(lsblk -ndbo SIZE "$drive" 2>/dev/null | head -n1)
 	if [[ "$driveBytes" =~ ^[0-9]+$ ]] && (( driveBytes < MedicatUsbMinBytes )); then
 		colEcho $redB "ERROR: $drive is $(humanBytes "$driveBytes"); MediCat needs at least $(humanBytes "$MedicatUsbMinBytes")."
 		exit $ExitError
 	fi
+}
+
+# Refuse a disk (or anything stacked on it) that holds the running system, even over USB or with --allow-fixed.
+function refuseSystemDisk() {
+	local mounts mp
+	mounts=$(lsblk -nro MOUNTPOINTS "$drive" 2>/dev/null || lsblk -nro MOUNTPOINT "$drive" 2>/dev/null || true)
+	while IFS= read -r mp; do
+		case "$mp" in
+			/ | /boot | /boot/* | /efi | /home | /usr | /var | /etc | /nix | /nix/* | "[SWAP]")
+				colEcho $redB "ERROR: $drive holds the running system ($mp is mounted from it). Refusing to wipe it."
+				exit $ExitBadArgs
+				;;
+		esac
+	done <<< "${mounts//\\x0a/$'\n'}"
 }
 
 # Warn when the chosen disk is not USB (internal HDD/SSD/NVMe wipe risk).
@@ -1515,6 +1531,7 @@ function confirmDiskChoice() {
 # Run Ventoy2Disk on $drive. Ventoy asks its own two y/n questions; we answer them
 # because the wipe was already confirmed above.
 function installVentoy() {
+	refuseSystemDisk
 	local -a ventoyArgs=(-I)
 	if $UseGpt; then
 		colEcho $yellowB "Using GPT"
@@ -1612,6 +1629,16 @@ function resolveManifest() {
 	return 1
 }
 
+# Print the path of every failed or unreadable file in the md5sum -c output file $1.
+# Newer coreutils quote odd names there: single quotes ('a b', 'it'\''s "x"'), or double quotes
+# for a name whose only special character is an apostrophe ("it's a"); both are undone.
+function failedNamesFrom() {
+	grep -E ': FAILED( open or read)?$' "$1" | sed -E \
+		-e 's/: FAILED( open or read)?$//' \
+		-e "/^'.*'\$/{" -e "s/^'//; s/'\$//; s/'\\\\''/'/g" -e 'b' -e '}' \
+		-e '/^".*"$/{' -e 's/^"//; s/"$//' -e '}'
+}
+
 # MD5-verify the MediCat tree in $1 against the manifest. Sets VerifyResult/VerifyFailedCount and
 # writes failed_files.txt (forward-slash paths) at the root of the tree when anything fails.
 function verifyTree() {
@@ -1639,7 +1666,7 @@ function verifyTree() {
 		colEcho $redB "ERROR: Cannot write $FailedListFile; is $dir mounted read-only? Verification aborted."
 		return 1
 	fi
-	grep -E ': FAILED( open or read)?$' "$rawFile" | sed -E 's/: FAILED( open or read)?$//' > "$FailedListFile"
+	failedNamesFrom "$rawFile" > "$FailedListFile"
 	VerifyFailedCount=$(wc -l < "$FailedListFile" | tr -d ' ')
 	local missing
 	missing=$(grep -c ': FAILED open or read$' "$rawFile" || true)
@@ -1690,7 +1717,7 @@ function reextractFailed() {
 		"$listFile" "$WorkDir/medicat_verify_list.txt" > "$checkFile"
 	(cd "$dir" && md5sum -c --quiet "$checkFile") > "$WorkDir/medicat_verify_output.txt" 2>&1
 	local md5Status=$?
-	grep -E ': FAILED( open or read)?$' "$WorkDir/medicat_verify_output.txt" | sed -E 's/: FAILED( open or read)?$//' > "$FailedListFile"
+	failedNamesFrom "$WorkDir/medicat_verify_output.txt" > "$FailedListFile"
 	VerifyFailedCount=$(wc -l < "$FailedListFile" | tr -d ' ')
 	if (( md5Status != 0 && VerifyFailedCount == 0 )); then
 		# The re-check did not run (see verifyTree); keep the original list rather than claim a pass.

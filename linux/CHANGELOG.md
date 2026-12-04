@@ -4,6 +4,7 @@ All notable changes to `Medicat_Installer.sh` (now `linux/` on `main`).
 
 ## 0026
 
+- Refuse a target disk that holds the running system (`/`, `/boot`, `/home`, `/usr`, `/var`, `/etc`, `/nix`, swap), checked at selection and again before Ventoy writes. Read failed file names from recent coreutils `md5sum`, which quotes names with spaces or an apostrophe, in the repair re-check too.
 - Move the script into `linux/` on `main` next to the Windows installer. Archive name, hashes, mirrors, manifest URLs, size limits and Ventoy defaults now come from the shared `spec/medicat.json` (generated block at the top of the script, `tools/gen_spec.py`).
 - Add command-line flags mirroring the Windows CLI: `--install`, `--verify`, `--extras`, `--drive`, `--path`, `--archive`, `--download`, `--fs ntfs|exfat`, `--label`, `--gpt`/`--mbr`, `--secure-boot`/`--no-secure-boot`, `--ventoy-version`, `--ventoy-tar`, `--offline`, `--manifest`, `--no-reextract`, `--skip-archive-hash`, `--allow-fixed`, `--work-dir`, `--log`, `--yes`. Same exit codes as Windows (0/1/2/4/5). No flags = interactive, as before.
 - Verify after extract: MD5-check the stick against `MedicatFiles.md5` (`md5sum -c`), write `failed_files.txt`, and re-extract only the failed files with `7z @list`, then re-check them. `--verify` does the same on an existing stick or on a mounted folder (`--path`).
