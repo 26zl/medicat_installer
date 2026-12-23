@@ -1,5 +1,6 @@
 #include "archive.h"
 
+#include <cstring>
 #include <cwctype>
 
 #include <windows.h>
@@ -221,6 +222,20 @@ bool VerifySolidMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release,
         return false;
     }
 
+    if (release.sha256 != nullptr && release.sha256[0] != '\0') {
+        std::string sha256Hex;
+        if (!ComputeFileSha256(info.path, sha256Hex, error, nullptr, onProgress)) {
+            return false;
+        }
+        if (_stricmp(sha256Hex.c_str(), release.sha256) != 0) {
+            info.state = MediCatArchiveState::HashMismatch;
+            info.md5Hex = md5Hex;
+            info.expectedMd5Hex = release.md5;
+            error = L"SHA-256 mismatch";
+            return false;
+        }
+    }
+
     info.state = MediCatArchiveState::Verified;
     return true;
 }
@@ -386,6 +401,38 @@ bool VerifyMediCatArchiveMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo&
     }
 
     return VerifySolidMd5(info, release, error, onProgress);
+}
+
+ArchiveLock::~ArchiveLock() {
+    for (const HANDLE handle : handles_) {
+        CloseHandle(handle);
+    }
+}
+
+bool ArchiveLock::Acquire(const std::wstring& path, std::wstring& error) {
+    std::vector<std::wstring> files{path};
+    const std::wstring directoryOfPath = ParentDirectory(path);
+    if (IsSplitZipPath(path) || (!FileExists(path) && AnySplitPartExistsInDirectory(directoryOfPath))) {
+        files.clear();
+        const std::wstring& directory = directoryOfPath;
+        for (size_t i = 0; i < kMediCatSplitPartCount; ++i) {
+            files.push_back(JoinPath(directory, kMediCatSplitParts[i].fileName));
+        }
+    }
+    for (const std::wstring& file : files) {
+        const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                          FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            const DWORD code = GetLastError();
+            if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) {
+                continue;  // reported as missing by the archive check that follows
+            }
+            error = L"Could not open " + file + L": " + FormatWindowsError(code);
+            return false;
+        }
+        handles_.push_back(handle);
+    }
+    return true;
 }
 
 bool IsMediCatArchiveReadyForInstall(

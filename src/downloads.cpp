@@ -16,6 +16,7 @@ constexpr MediCatReleaseInfo kReleaseTable[] = {
         kDownloadMagnetUrl,
         kDownloadGoogleDriveUrl,
         kDownloadMegaUrl,
+        kMediCatArchiveSha256,
     },
 };
 

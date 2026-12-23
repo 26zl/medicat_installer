@@ -3,6 +3,8 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
+#include <windows.h>
 
 #include "downloads.h"
 #include "verify.h"
@@ -34,6 +36,20 @@ MediCatArchiveInfo InspectMediCatArchive(const std::wstring& path,
                                          const MediCatReleaseInfo& release = DefaultMediCatRelease());
 bool VerifyMediCatArchiveMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release, std::wstring& error,
                              const FileHashProgressFn& onProgress = {});
+// Keeps the archive (all six volumes of a split one) open without write or delete sharing, so that what
+// was hashed is what 7-Zip later reads: a normal process cannot replace the file in between.
+class ArchiveLock {
+public:
+    ArchiveLock() = default;
+    ArchiveLock(const ArchiveLock&) = delete;
+    ArchiveLock& operator=(const ArchiveLock&) = delete;
+    ~ArchiveLock();
+    bool Acquire(const std::wstring& path, std::wstring& error);
+
+private:
+    std::vector<HANDLE> handles_;
+};
+
 bool IsMediCatArchiveReadyForInstall(
     const std::wstring& path, const MediCatReleaseInfo& release, std::wstring& userMessage,
     std::wstring& userTitle, const std::function<void(const std::wstring&)>& onStatus = {},

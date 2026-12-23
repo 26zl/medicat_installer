@@ -204,9 +204,7 @@ bool App::ValidateHeadlessDrive(const CliOptions& cli, std::wstring& errorMessag
     }
 
     if (IsProtectedDrive(cli.drive)) {
-        errorMessage = L"Drive " + cli.drive +
-                       L" cannot be used: C:, the drive Windows runs from and the drive the installer was started "
-                       L"from are never targets";
+        errorMessage = i18n::Tr(L"messages.drive_protected", cli.drive);
         return false;
     }
 
@@ -1125,6 +1123,14 @@ bool App::TryReExtractFailedFiles(const std::wstring& drive, const std::wstring&
     LogMediCatArchiveDebug(archive);
     std::wstring archiveMessage;
     std::wstring archiveTitle;
+    ArchiveLock archiveLock;
+    if (!archiveLock.Acquire(NormalizeMediCatArchivePath(archive), archiveMessage)) {
+        log_->Error(archiveMessage);
+        if (errorDetail) {
+            *errorDetail = archiveMessage;
+        }
+        return false;
+    }
     if (!IsMediCatArchiveReadyForInstall(
             archive, ResolveMediCatRelease(CurrentReleaseVersion()), archiveMessage, archiveTitle,
             [this](const std::wstring& status) { PostStatusBar(status); },
@@ -1638,12 +1644,15 @@ void App::OnInstall() {
     }
 
     if (IsProtectedDrive(drive)) {
-        gui_.ShowMessageDialog(L"Drive " + drive + L" holds Windows or this installer and cannot be a target.",
-                               i18n::Tr(L"titles.drive_under_minimum"), MessageDialogKind::Warning);
+        gui_.ShowMessageDialog(i18n::Tr(L"messages.drive_protected", drive),
+                               i18n::Tr(L"titles.drive_protected"), MessageDialogKind::Warning);
         installing_ = false;
         return;
     }
     chosenDriveFingerprint_ = DriveFingerprint(drive);
+    if (chosenDriveFingerprint_.empty()) {
+        log_->Info(L"Disk identity of " + drive + L" could not be read; the swapped-disk check is off for this run");
+    }
 
     const std::wstring releaseVersion = gui_.SelectedReleaseVersion();
     const std::wstring archive = ResolveArchivePath(L"", releaseVersion);
@@ -1723,6 +1732,12 @@ void App::RunPreInstallThread(std::wstring drive, const bool format, const bool 
         const MediCatReleaseInfo& release = ResolveMediCatRelease(releaseVersion);
         std::wstring archiveMessage;
         std::wstring archiveTitle;
+        // Held until the install ends, so the hashed file is the one 7-Zip extracts.
+        ArchiveLock archiveLock;
+        if (!archiveLock.Acquire(NormalizeMediCatArchivePath(archive), archiveMessage)) {
+            PostArchiveCheckFailed(archiveMessage, i18n::Tr(L"titles.archive_not_found"));
+            return;
+        }
         if (!IsMediCatArchiveReadyForInstall(
                 archive, release, archiveMessage, archiveTitle,
                 [this](const std::wstring& status) { PostStatusBar(status); },
@@ -1836,8 +1851,7 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
         return;
     }
     if (IsProtectedDrive(drive)) {
-        fail(L"Drive " + drive + L" holds Windows or this installer and cannot be a target.",
-             i18n::Tr(L"titles.installation_error"));
+        fail(i18n::Tr(L"messages.drive_protected", drive), i18n::Tr(L"titles.drive_protected"));
         return;
     }
     // The archive check and the confirmation can take minutes; the letter may belong to another disk by now.
@@ -1845,8 +1859,7 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
         if (chosenDriveFingerprint_.empty() || DriveFingerprint(drive) == chosenDriveFingerprint_) {
             return false;
         }
-        fail(L"Drive " + drive + L" is not the disk that was chosen (it was removed or replaced). Nothing was changed.",
-             i18n::Tr(L"titles.installation_error"));
+        fail(i18n::Tr(L"messages.drive_changed", drive), i18n::Tr(L"titles.drive_changed"));
         return true;
     };
     if (driveSwapped()) {
@@ -1988,6 +2001,10 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
                                   confirmDriveLetterChange)) {
             return;
         }
+    }
+
+    if (!runVentoy && !format && driveSwapped()) {
+        return;
     }
 
     std::wstring dest = drive;
