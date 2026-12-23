@@ -68,9 +68,8 @@ def escape_cpp(value: str) -> str:
         elif ch == "\t":
             out.append("\\t")
         elif ord(ch) > 0xFFFF:
-            # wchar_t is UTF-16 on Windows: emit the surrogate pair.
-            code = ord(ch) - 0x10000
-            out.append(f"\\u{0xD800 + (code >> 10):04x}\\u{0xDC00 + (code & 0x3FF):04x}")
+            # A \u escape in the surrogate range is ill-formed C++; the compiler encodes \U as a pair.
+            out.append(f"\\U{ord(ch):08x}")
         elif ord(ch) < 0x20 or ord(ch) > 0x7E:
             out.append(f"\\u{ord(ch):04x}")
         else:

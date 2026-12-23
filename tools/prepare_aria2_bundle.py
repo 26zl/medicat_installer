@@ -45,6 +45,23 @@ def download_zip(url: str, expected_sha256: str) -> bytes:
     return data
 
 
+def load_zip(url: str, expected_sha256: str, zip_path: pathlib.Path) -> bytes:
+    """The zip from zip_path when it matches the pinned SHA-256, otherwise a fresh verified download."""
+    if zip_path.is_file():
+        data = zip_path.read_bytes()
+        if sha256_bytes(data).lower() == expected_sha256.lower():
+            print(f"Using cached {zip_path.name}")
+            return data
+        print(f"Cached {zip_path.name} does not match the pinned SHA-256; downloading again")
+    print(f"Downloading {url}")
+    data = download_zip(url, expected_sha256)
+    zip_path.parent.mkdir(parents=True, exist_ok=True)
+    partial = zip_path.with_name(zip_path.name + ".part")
+    partial.write_bytes(data)
+    partial.replace(zip_path)
+    return data
+
+
 def extract_aria2c(zip_bytes: bytes) -> bytes:
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as archive:
         names = [name for name in archive.namelist() if name.replace("\\", "/").lower().endswith("/aria2c.exe")]
@@ -73,9 +90,9 @@ def main() -> int:
     cache_exe: pathlib.Path = args.cache_exe
     output: pathlib.Path = args.output
 
-    # Always from the pinned, checksum-verified zip: a cached exe has nothing to prove where it came from.
-    print(f"Downloading aria2 {ARIA2_VERSION} ({args.arch})...")
-    zip_bytes = download_zip(spec["url"], spec["sha256"])
+    # The exe always comes out of the pinned, checksum-verified zip. The zip is kept beside the exe cache and
+    # checked again on every build, so an offline rebuild works and a tampered cache is not used.
+    zip_bytes = load_zip(spec["url"], spec["sha256"], cache_exe.parent / pathlib.PurePosixPath(spec["url"]).name)
     exe_bytes = extract_aria2c(zip_bytes)
     cache_exe.parent.mkdir(parents=True, exist_ok=True)
     cache_exe.write_bytes(exe_bytes)
