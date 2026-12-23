@@ -348,9 +348,11 @@ void TestExtractWithUnicodeNames() {
     const fs::path base = fs::path(medicat::GetMedicatTempDir()) / L"unicode_extract_test";
     std::error_code ec;
     fs::remove_all(base, ec);
-    fs::create_directories(base / L"src", ec);
+    // Progress lines are only reported for entries inside a folder, as in the MediCat archive.
+    const fs::path folder = L"Tools";
+    fs::create_directories(base / L"src" / folder, ec);
     for (const std::wstring& name : names) {
-        std::ofstream out(base / L"src" / name, std::ios::binary);
+        std::ofstream out(base / L"src" / folder / name, std::ios::binary);
         out << "content of " << "file";
     }
     const std::wstring archive = (base / L"names.7z").wstring();
@@ -373,28 +375,20 @@ void TestExtractWithUnicodeNames() {
         [&](const medicat::ExtractProgress& p) { seenFull.push_back(p.file); }, (base / L"full.log").wstring(), false);
     Check(full7z.success, "a full extract with the installer's command line succeeds");
     for (const std::wstring& name : names) {
-        Check(medicat::FileExists((outFull / name).wstring()), "a non-ASCII name lands under its own name (full extract)");
+        Check(medicat::FileExists((outFull / folder / name).wstring()), "a non-ASCII name lands under its own name (full extract)");
         Check(contains(seenFull, name), "a non-ASCII name is decoded correctly in the progress output (full extract)");
-    }
-
-    for (const std::wstring& line : seenFull) {
-        std::printf("  [full] progress file: %s\n", medicat::WideToUtf8(line).c_str());
-    }
-    {
-        std::ifstream log((base / L"full.log").wstring(), std::ios::binary);
-        std::string raw((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
-        std::printf("  [full] raw log:\n%s\n", raw.substr(0, 1500).c_str());
     }
 
     std::vector<std::wstring> seenList;
     const fs::path outList = base / L"list";
     const medicat::ExtractResult selective = medicat::Extract7zArchiveSelective(
-        sevenZa, archive, outList.wstring(), {names[1], names[2]},
+        sevenZa, archive, outList.wstring(), {(folder / names[1]).wstring(), (folder / names[2]).wstring()},
         [&](const medicat::ExtractProgress& p) { seenList.push_back(p.file); }, (base / L"list.log").wstring(), false);
     Check(selective.success, "a list-file extract with the installer's command line succeeds");
-    Check(medicat::FileExists((outList / names[1]).wstring()) && medicat::FileExists((outList / names[2]).wstring()),
+    Check(medicat::FileExists((outList / folder / names[1]).wstring()) &&
+              medicat::FileExists((outList / folder / names[2]).wstring()),
           "listed non-ASCII names are extracted (list file charset)");
-    Check(!medicat::FileExists((outList / names[0]).wstring()), "only the listed names are extracted");
+    Check(!medicat::FileExists((outList / folder / names[0]).wstring()), "only the listed names are extracted");
     Check(contains(seenList, names[1]) && contains(seenList, names[2]),
           "non-ASCII names are decoded correctly in the progress output (list extract)");
 
