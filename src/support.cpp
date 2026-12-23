@@ -114,6 +114,30 @@ std::wstring GetPreferencesPath() {
     return JoinPath(path, L"preferences.json");
 }
 
+// Value of a boolean key, tolerant of whitespace around the colon. nullopt when the key is missing;
+// anything that is not exactly true counts as false, so a malformed file never enables reporting.
+std::optional<bool> FindJsonBool(const std::string& content, const std::string& key) {
+    const std::string quoted = "\"" + key + "\"";
+    const size_t pos = content.find(quoted);
+    if (pos == std::string::npos) {
+        return std::nullopt;
+    }
+    size_t i = pos + quoted.size();
+    const auto skipSpace = [&] {
+        while (i < content.size() && (content[i] == ' ' || content[i] == '\t' || content[i] == '\r' ||
+                                      content[i] == '\n')) {
+            ++i;
+        }
+    };
+    skipSpace();
+    if (i >= content.size() || content[i] != ':') {
+        return false;
+    }
+    ++i;
+    skipSpace();
+    return content.compare(i, 4, "true") == 0;
+}
+
 std::optional<bool> ReadPreferencesSessionReports() {
     const std::wstring path = GetPreferencesPath();
     if (path.empty() || !FileExists(path)) {
@@ -125,11 +149,7 @@ std::optional<bool> ReadPreferencesSessionReports() {
         return std::nullopt;
     }
     const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (content.find("\"session_reports_enabled\"") == std::string::npos) {
-        return std::nullopt;
-    }
-    return content.find("\"session_reports_enabled\": false") == std::string::npos &&
-           content.find("\"session_reports_enabled\":false") == std::string::npos;
+    return FindJsonBool(content, "session_reports_enabled");
 }
 
 std::optional<bool> g_sessionReportsOverride;
@@ -140,16 +160,12 @@ bool ReadPreferencesFailureLogAutoUploadEnabled() {
         return true;
     }
 
-    std::ifstream in(WideToUtf8(path), std::ios::binary);
+    std::ifstream in(path.c_str(), std::ios::binary);
     if (!in) {
         return true;
     }
     const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (content.find("\"failure_log_auto_upload_enabled\"") == std::string::npos) {
-        return true;
-    }
-    return content.find("\"failure_log_auto_upload_enabled\": false") == std::string::npos &&
-           content.find("\"failure_log_auto_upload_enabled\":false") == std::string::npos;
+    return FindJsonBool(content, "failure_log_auto_upload_enabled").value_or(true);
 }
 
 int RunHiddenZipCommand(const std::wstring& commandLine, const std::wstring& workingDir) {

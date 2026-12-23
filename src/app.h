@@ -119,6 +119,7 @@ private:
     HeadlessResult headlessResult_;
     std::string sessionId_;
     std::chrono::steady_clock::time_point sessionStart_{};
+    std::wstring chosenDriveFingerprint_;  // DriveFingerprint() when the drive was chosen, re-checked before the wipe
     bool uploadLogsRequested_ = false;  // /upload-logs
     struct PendingFailure {
         std::string sessionId;

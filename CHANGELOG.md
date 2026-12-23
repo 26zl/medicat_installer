@@ -8,6 +8,9 @@ Versioned releases are `vX.Y.Z` tags on `main`; CI publishes each on the [Releas
 
 ### Fixed
 
+- Windows installer: a target on the same physical disk as C:, the Windows drive or the installer's own drive is refused (before, only the drive letters were); the chosen disk's serial, model and size are re-read before Ventoy or format runs and the install stops if the letter now belongs to another disk.
+- Windows installer: `preferences.json` is parsed fail-closed (`"session_reports_enabled" : true` with other spacing, or any value other than `true`, no longer turns reports on by accident) and opened with its wide path.
+- Windows installer: Ventoy versions from the command line or the GitHub API must be digits and dots; cleanup of Ventoy folders no longer follows junctions; import DLLs load from System32 only.
 - Linux installer: the disk is re-identified (size, serial, model) right before it is wiped, archives stored on the target disk are refused, very large disks and RAID/LVM/ZFS members need the typed `CONFIRM`, and Ctrl+C unmounts the stick (script 0027).
 - Ingest docs describe the HMAC request signature that upstream commit 015eb04 introduced; the commit itself is merged.
 - Linux installer: verification no longer reports "All files verified OK" when `md5sum` never checked the files (a manifest without checksum lines, an unreadable list, a read-only mount). `--verify` exits 1 in that case, and `--install` exits 1 instead of 0 when the manifest could not be resolved or checked.

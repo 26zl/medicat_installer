@@ -627,6 +627,32 @@ bool IdentityMatches(const DriveIdentity& a, const DriveIdentity& b) {
     return false;
 }
 
+// True when the volume lives on a physical disk that also holds a protected drive (the system disk, or the
+// stick the installer runs from), even if the volume itself has another letter.
+bool SharesDiskWithProtectedDrive(const wchar_t letter) {
+    std::vector<DWORD> mine;
+    if (!GetVolumeDiskNumbers(letter, mine)) {
+        return false;
+    }
+    for (const wchar_t protectedLetter : GetProtectedDriveLetters()) {
+        if (protectedLetter == letter) {
+            continue;
+        }
+        std::vector<DWORD> theirs;
+        if (!GetVolumeDiskNumbers(protectedLetter, theirs)) {
+            continue;
+        }
+        for (const DWORD a : mine) {
+            for (const DWORD b : theirs) {
+                if (a == b) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 std::wstring ProtectedDriveLettersForPaths(const std::wstring& windowsDirectory, const std::wstring& installerPath) {
@@ -656,7 +682,8 @@ std::wstring GetProtectedDriveLetters() {
 
 bool IsProtectedDrive(const std::wstring& driveLetter) {
     const wchar_t letter = NormalizeDriveLetter(driveLetter);
-    return letter != L'\0' && GetProtectedDriveLetters().find(letter) != std::wstring::npos;
+    return letter != L'\0' && (GetProtectedDriveLetters().find(letter) != std::wstring::npos ||
+                               SharesDiskWithProtectedDrive(letter));
 }
 
 std::vector<DriveInfo> ListTargetDrives(const bool includeAllDrives) {
@@ -671,6 +698,9 @@ std::vector<DriveInfo> ListTargetDrives(const bool includeAllDrives) {
         }
         const int bit = letter - L'A';
         if ((mask & (1u << bit)) == 0) {
+            continue;
+        }
+        if (SharesDiskWithProtectedDrive(letter)) {
             continue;
         }
 
@@ -717,6 +747,20 @@ DriveIdentity GetDriveIdentity(const std::wstring& driveLetter) {
 
     identity.valid = GetVolumeDiskNumbers(letter, identity.diskNumbers);
     return identity;
+}
+
+std::wstring DriveFingerprint(const std::wstring& driveLetter) {
+    const DriveIdentity identity = GetDriveIdentity(driveLetter);
+    if (!identity.valid) {
+        return L"";
+    }
+    std::wostringstream out;
+    for (const DWORD diskNumber : identity.diskNumbers) {
+        const DiskDeviceInfo info = QueryDiskDeviceInfo(diskNumber);
+        out << diskNumber << L"|" << info.serial << L"|" << info.vendor << L"|" << info.product << L";";
+    }
+    out << GetDriveTotalBytes(driveLetter);
+    return out.str();
 }
 
 DiskDeviceInfo QueryDiskDeviceInfo(const DWORD diskNumber) {

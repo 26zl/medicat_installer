@@ -459,6 +459,7 @@ int App::RunHeadlessInstall(const CliOptions& cli) {
         return 1;
     }
 
+    chosenDriveFingerprint_ = DriveFingerprint(cli.drive);
     installing_ = true;
     currentOperation_ = L"install";
     log_->Info(L"Headless install started on " + cli.drive);
@@ -1636,6 +1637,14 @@ void App::OnInstall() {
         return;
     }
 
+    if (IsProtectedDrive(drive)) {
+        gui_.ShowMessageDialog(L"Drive " + drive + L" holds Windows or this installer and cannot be a target.",
+                               i18n::Tr(L"titles.drive_under_minimum"), MessageDialogKind::Warning);
+        installing_ = false;
+        return;
+    }
+    chosenDriveFingerprint_ = DriveFingerprint(drive);
+
     const std::wstring releaseVersion = gui_.SelectedReleaseVersion();
     const std::wstring archive = ResolveArchivePath(L"", releaseVersion);
     LogMediCatArchiveDebug(archive);
@@ -1768,16 +1777,6 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
     };
 
     LogMediCatArchiveDebug(archive);
-    // std::wstring archiveMessage;
-    // std::wstring archiveTitle;
-    // if (!IsMediCatArchiveReadyForInstall(
-    //         archive, archiveMessage, archiveTitle,
-    //         [this](const std::wstring& status) { PostStatusBar(status); },
-    //         [this](const std::wstring& msg) { log_->Info(msg); })) {
-    //     fail(archiveMessage, archiveTitle);
-    //     return;
-    // }
-
     auto cancel = [&] {
         log_->Info(i18n::Tr(L"log.user_cancelled"));
         PostDone(false, L"");
@@ -1834,6 +1833,23 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
     DriveIdentity driveIdentity;
     if (IsCancelRequested()) {
         cancel();
+        return;
+    }
+    if (IsProtectedDrive(drive)) {
+        fail(L"Drive " + drive + L" holds Windows or this installer and cannot be a target.",
+             i18n::Tr(L"titles.installation_error"));
+        return;
+    }
+    // The archive check and the confirmation can take minutes; the letter may belong to another disk by now.
+    const auto driveSwapped = [&]() -> bool {
+        if (chosenDriveFingerprint_.empty() || DriveFingerprint(drive) == chosenDriveFingerprint_) {
+            return false;
+        }
+        fail(L"Drive " + drive + L" is not the disk that was chosen (it was removed or replaced). Nothing was changed.",
+             i18n::Tr(L"titles.installation_error"));
+        return true;
+    };
+    if (driveSwapped()) {
         return;
     }
     if (runVentoy) {
@@ -1911,6 +1927,9 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
                                            log_.get(), fail)) {
             return;
         }
+        if (driveSwapped()) {
+            return;
+        }
         ventoyInstall.logPath = ventoyLogPath;
         const VentoyResult ventoy = RunVentoyInstall(ventoyExe, drive, upgrade, ventoyInstall);
         if (!ventoy.success) {
@@ -1949,6 +1968,9 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
     }
 
     if (format) {
+        if (!runVentoy && driveSwapped()) {
+            return;
+        }
         PostProgress(0);
         log_->Info(L"Formatting " + drive);
         if (TriggerSimulatedInstallFailure(SimulatedFailure::FormatFailed, log_.get(), fail)) {

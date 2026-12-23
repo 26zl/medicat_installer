@@ -51,6 +51,10 @@ std::wstring ProtectedDriveLettersForPaths(const std::wstring& windowsDirectory,
 // True when driveLetter ("e", "E:" or "E:\") is one of the protected drives.
 bool IsProtectedDrive(const std::wstring& driveLetter);
 
+// What identifies the disk behind a drive letter right now (disk numbers, hardware serial, vendor, product,
+// volume size). Empty when it cannot be read. Compared before a destructive step to catch a swapped stick.
+std::wstring DriveFingerprint(const std::wstring& driveLetter);
+
 // USB + mounted VHD/VHDX drives, never a protected drive. Set includeAllDrives for fixed disks too.
 std::vector<DriveInfo> ListTargetDrives(bool includeAllDrives = false);
 int DefaultDriveIndex(const std::vector<DriveInfo>& drives);

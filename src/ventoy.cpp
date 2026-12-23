@@ -467,7 +467,12 @@ bool RemoveDirectoryTree(const std::wstring& path) {
             continue;
         }
         const std::wstring full = JoinPath(path, name);
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            // A junction or symlink: remove the link itself, never what it points to.
+            if (!RemoveDirectoryW(full.c_str())) {
+                ok = false;
+            }
+        } else if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
             if (!RemoveDirectoryTree(full)) {
                 ok = false;
             }
@@ -1021,6 +1026,19 @@ std::wstring NormalizeVersion(std::wstring version) {
     return version;
 }
 
+// Digits and dots only: the version ends up in URLs and folder names.
+bool IsPlainVersion(const std::wstring& version) {
+    if (version.empty() || version.front() == L'.' || version.back() == L'.') {
+        return false;
+    }
+    for (const wchar_t ch : version) {
+        if (!(ch >= L'0' && ch <= L'9') && ch != L'.') {
+            return false;
+        }
+    }
+    return version.find(L"..") == std::wstring::npos;
+}
+
 std::wstring ParseLatestTagFromGitHubJson(const std::wstring& json) {
     const std::wstring needle = L"\"tag_name\":\"";
     const size_t pos = json.find(needle);
@@ -1189,11 +1207,19 @@ VentoyResult EnsureVentoyReady(const VentoyEnsureOptions& options) {
     }
 
     std::wstring targetVersion = NormalizeVersion(options.pinVersion);
+    if (!targetVersion.empty() && !IsPlainVersion(targetVersion)) {
+        result.error = L"Invalid Ventoy version: " + targetVersion;
+        return result;
+    }
     if (targetVersion.empty()) {
         SetStatus(options, L"checking_ventoy");
         const VentoyResult latest = FetchLatestVentoyVersion(targetVersion);
         if (!latest.success) {
             return latest;
+        }
+        if (!IsPlainVersion(targetVersion)) {
+            result.error = L"GitHub returned an invalid Ventoy version: " + targetVersion;
+            return result;
         }
         LogLine(options, fileLogPtr, L"Latest Ventoy version: v" + targetVersion);
     } else {
