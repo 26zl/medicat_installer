@@ -149,6 +149,10 @@ bool EnsureAria2c(HINSTANCE instance, const std::wstring& dir, const std::wstrin
 BundledTools EnsureBundledTools(const HINSTANCE instance) {
     BundledTools tools;
     tools.dir = GetMedicatTempDir();
+    if (!MedicatTempDirIsProtected()) {
+        tools.error = L"Could not create the protected tool folder under %SystemRoot%\\Temp";
+        return tools;
+    }
 
     tools.sevenZa = JoinPath(tools.dir, L"7za.exe");
 

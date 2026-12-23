@@ -687,15 +687,18 @@ std::wstring FindSha256ForFile(const std::wstring& sums, const std::wstring& fil
 }
 
 // Check a downloaded Ventoy zip against the sha256.txt of the same release, as the Linux installer
-// does for the tarball. A zip from the offline cache is used as-is: there is no network to ask.
+// does for the tarball.
+// `unreachable` is set when the list could not be fetched, as opposed to a mismatch.
 bool VerifyVentoyZipChecksum(const VentoyEnsureOptions& options, VentoyFileLog* fileLog, const std::wstring& version,
-                             const std::wstring& zipPath, std::wstring& error) {
+                             const std::wstring& zipPath, std::wstring& error, bool& unreachable) {
+    unreachable = false;
     const std::wstring zipName = L"ventoy-" + version + L"-windows.zip";
     const std::wstring sumsUrl = L"https://github.com/ventoy/Ventoy/releases/download/v" + version + L"/sha256.txt";
     std::wstring sums;
     std::wstring fetchError;
     if (!HttpGet(sumsUrl, sums, fetchError)) {
         error = L"Could not fetch the Ventoy checksum list: " + fetchError;
+        unreachable = true;
         return false;
     }
     const std::wstring expected = FindSha256ForFile(sums, zipName);
@@ -723,18 +726,22 @@ bool DownloadAndInstallVentoy(const VentoyEnsureOptions& options, VentoyFileLog*
                                 VentoyResult& result) {
     const std::wstring cachedZip = GetOfflineVentoyZipPath(targetVersion);
     const std::wstring workingZip = JoinPath(options.root, L"ventoy.zip");
-    std::wstring zipPath;
-    bool deleteWorkingZip = false;
+    const std::wstring zipPath = workingZip;
+    const bool fromCache = OfflineVentoyZipExists(targetVersion);
     const std::wstring zipUrl = L"https://github.com/ventoy/Ventoy/releases/download/v" + targetVersion + L"/ventoy-" +
                                 targetVersion + L"-windows.zip";
 
-    if (OfflineVentoyZipExists(targetVersion)) {
+    // The zip is worked on only as a copy in the protected folder: the cache beside the installer can be
+    // replaced by a normal process at any time, so what is hashed is what is extracted.
+    DeleteFileW(zipPath.c_str());
+    if (fromCache) {
         LogLine(options, fileLog, L"Using offline Ventoy cache for v" + targetVersion);
-        zipPath = cachedZip;
+        if (!CopyFileW(cachedZip.c_str(), zipPath.c_str(), FALSE)) {
+            result.failureKind = VentoyResult::FailureKind::Download;
+            result.error = L"Could not copy the cached Ventoy package: " + FormatWindowsError(GetLastError());
+            return false;
+        }
     } else {
-        zipPath = workingZip;
-        deleteWorkingZip = true;
-
         std::wstring downloadError;
         bool downloaded = false;
         for (int attempt = 1; attempt <= kVentoyDownloadRetries; ++attempt) {
@@ -763,16 +770,27 @@ bool DownloadAndInstallVentoy(const VentoyEnsureOptions& options, VentoyFileLog*
             return false;
         }
 
-        std::wstring checksumError;
-        if (!VerifyVentoyZipChecksum(options, fileLog, targetVersion, zipPath, checksumError)) {
-            DeleteFileW(zipPath.c_str());
-            LogLine(options, fileLog, L"Ventoy package rejected: " + checksumError);
-            result.failureKind = VentoyResult::FailureKind::Download;
-            result.error = checksumError;
-            return false;
-        }
+    }
 
-        CacheVentoyZip(targetVersion, zipPath);
+    {
+        std::wstring checksumError;
+        bool unreachable = false;
+        if (!VerifyVentoyZipChecksum(options, fileLog, targetVersion, zipPath, checksumError, unreachable)) {
+            if (fromCache && unreachable) {
+                LogLine(options, fileLog,
+                        L"Offline Ventoy package could not be checked against the release sha256.txt (no network); "
+                        L"using it unchecked");
+            } else {
+                DeleteFileW(zipPath.c_str());
+                LogLine(options, fileLog, L"Ventoy package rejected: " + checksumError);
+                result.failureKind = VentoyResult::FailureKind::Download;
+                result.error = checksumError;
+                return false;
+            }
+        }
+        if (!fromCache) {
+            CacheVentoyZip(targetVersion, zipPath);
+        }
     }
 
     ExtractResult extract;
@@ -821,9 +839,7 @@ bool DownloadAndInstallVentoy(const VentoyEnsureOptions& options, VentoyFileLog*
         }
     }
 
-    if (deleteWorkingZip) {
-        DeleteFileW(zipPath.c_str());
-    }
+    DeleteFileW(zipPath.c_str());
 
     if (!extracted) {
         result.failureKind = VentoyResult::FailureKind::Extract;
@@ -1197,8 +1213,17 @@ bool LoadBundledVentoyVersionList(const HINSTANCE instance, std::vector<std::wst
     return ParseVentoyVersionText(content, versions);
 }
 
-VentoyResult EnsureVentoyReady(const VentoyEnsureOptions& options) {
+VentoyResult EnsureVentoyReady(const VentoyEnsureOptions& callerOptions) {
     VentoyResult result;
+
+    // Ventoy2Disk.exe runs elevated, so it is unpacked and run only inside the protected tool folder.
+    VentoyEnsureOptions options = callerOptions;
+    options.root = GetMedicatTempDir();
+    if (!MedicatTempDirIsProtected()) {
+        result.failureKind = VentoyResult::FailureKind::Prepare;
+        result.error = L"Could not create the protected tool folder under %SystemRoot%\\Temp";
+        return result;
+    }
 
     VentoyFileLog fileLog;
     VentoyFileLog* fileLogPtr = nullptr;
@@ -1372,8 +1397,7 @@ VentoyResult RunVentoyInstall(const std::wstring& ventoyExe, const std::wstring&
         drive = drive.substr(0, 2);
     }
 
-    const std::wstring ventoyWork = GetExeDirectory();
-    const std::wstring ventoyDir = JoinPath(ventoyWork, L"Ventoy2Disk");
+    const std::wstring ventoyDir = ventoyExe.substr(0, ventoyExe.find_last_of(L"\\/"));
     std::wstring args =
         upgrade ? (L"VTOYCLI /U /Drive:" + drive + L" /Y")
                 : (L"VTOYCLI /I /Drive:" + drive + L" /NOUSBCheck /Y");
@@ -1429,7 +1453,7 @@ VentoyResult RunVentoyInstall(const std::wstring& ventoyExe, const std::wstring&
         if (!result.cliLogExcerpt.empty()) {
             result.error += L"\n\n" + result.cliLogExcerpt;
         } else if (!FileExists(cliLogPath)) {
-            result.error += L"\n\n(Ventoy cli_log.txt was not created — check Ventoy2Disk folder beside installer)";
+            result.error += L"\n\n(Ventoy cli_log.txt was not created — see ventoy.log)";
         } else {
             result.error += L"\n\n(Ventoy cli_log.txt was empty — see ventoy.log)";
         }

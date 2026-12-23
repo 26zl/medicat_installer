@@ -1028,7 +1028,7 @@ DestinationDriveStatus CheckDestinationDrive(const std::wstring& root, std::wstr
 }
 
 uint64_t GetArchiveUncompressedSize(const std::wstring& sevenZipExe, const std::wstring& archivePath) {
-    const std::wstring listOut = JoinPath(GetExeDirectory(), L"_7za_list_tmp.txt");
+    const std::wstring listOut = JoinPath(GetMedicatTempDir(), L"_7za_list_tmp.txt");
     DeleteFileW(listOut.c_str());
 
     // Full path: without it CreateProcess looks for cmd.exe beside the (elevated) installer first.

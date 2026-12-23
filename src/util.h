@@ -15,6 +15,8 @@ std::wstring GetLogFilePath(const std::wstring& fileName);
 void PrepareInstallerLogs();
 std::wstring GetMedicatTempRoot();
 std::wstring GetMedicatTempDir();
+// False when the folder fell back to the per-user temp, which a normal process can write to.
+bool MedicatTempDirIsProtected();
 void CleanupMedicatTempOnExit();
 std::wstring JoinPath(const std::wstring& a, const std::wstring& b);
 bool FileExists(const std::wstring& path);

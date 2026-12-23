@@ -8,9 +8,11 @@
 #include "spec_generated.h"
 #include "support.h"
 #include "update_pack.h"
+#include "util.h"
 #include "verify.h"
 
 #include <windows.h>
+#include <aclapi.h>
 
 #include <cstdio>
 #include <fstream>
@@ -247,6 +249,62 @@ void TestUpdatePackInfo() {
     DeleteFileW(otherName.c_str());
 }
 
+void TestMedicatTempDirIsProtected() {
+    const std::wstring dir = medicat::GetMedicatTempDir();
+    wchar_t windowsDir[MAX_PATH]{};
+    GetWindowsDirectoryW(windowsDir, MAX_PATH);
+    const std::wstring expectedPrefix = std::wstring(windowsDir) + L"\\Temp\\MedicatInstaller-";
+    if (_wcsnicmp(dir.c_str(), expectedPrefix.c_str(), expectedPrefix.size()) != 0) {
+        // Not elevated: the folder falls back to the per-user temp. CI runners are elevated.
+        Check(GetEnvironmentVariableW(L"GITHUB_ACTIONS", nullptr, 0) == 0, "tool folder is under %SystemRoot%\\Temp");
+        std::printf("SKIP: protected tool folder not available (not elevated)\n");
+        return;
+    }
+
+    PSID owner = nullptr;
+    PACL dacl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    const DWORD rc = GetNamedSecurityInfoW(dir.c_str(), SE_FILE_OBJECT,
+                                           OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, &owner, nullptr,
+                                           &dacl, nullptr, &descriptor);
+    Check(rc == ERROR_SUCCESS && owner && dacl, "tool folder security can be read");
+    if (rc != ERROR_SUCCESS || !owner || !dacl) {
+        return;
+    }
+
+    BYTE adminsBuffer[SECURITY_MAX_SID_SIZE]{};
+    BYTE systemBuffer[SECURITY_MAX_SID_SIZE]{};
+    DWORD size = sizeof(adminsBuffer);
+    CreateWellKnownSid(WinBuiltinAdministratorsSid, nullptr, adminsBuffer, &size);
+    size = sizeof(systemBuffer);
+    CreateWellKnownSid(WinLocalSystemSid, nullptr, systemBuffer, &size);
+
+    Check(EqualSid(owner, adminsBuffer), "tool folder is owned by Administrators");
+
+    SECURITY_DESCRIPTOR_CONTROL control = 0;
+    DWORD revision = 0;
+    GetSecurityDescriptorControl(descriptor, &control, &revision);
+    Check((control & SE_DACL_PROTECTED) != 0, "tool folder does not inherit permissions");
+
+    Check(dacl->AceCount == 2, "tool folder has exactly two access entries");
+    bool sawAdmins = false;
+    bool sawSystem = false;
+    for (WORD i = 0; i < dacl->AceCount; ++i) {
+        void* ace = nullptr;
+        if (!GetAce(dacl, i, &ace)) {
+            continue;
+        }
+        const auto* allowed = static_cast<const ACCESS_ALLOWED_ACE*>(ace);
+        const bool full = allowed->Header.AceType == ACCESS_ALLOWED_ACE_TYPE &&
+                          (allowed->Mask & FILE_ALL_ACCESS) == FILE_ALL_ACCESS;
+        PSID sid = const_cast<DWORD*>(&allowed->SidStart);
+        sawAdmins = sawAdmins || (full && EqualSid(sid, adminsBuffer));
+        sawSystem = sawSystem || (full && EqualSid(sid, systemBuffer));
+    }
+    Check(sawAdmins && sawSystem, "tool folder grants full access to Administrators and SYSTEM only");
+    LocalFree(descriptor);
+}
+
 void TestReleaseTable() {
     Check(medicat::kMediCatReleaseCount >= 1, "at least one MediCat release is offered");
     for (size_t i = 0; i < medicat::kMediCatReleaseCount; ++i) {
@@ -264,6 +322,39 @@ void TestReleaseTable() {
     Check(info.state != medicat::MediCatArchiveState::Verified,
           "an archive without a pinned MD5 is not marked verified");
     DeleteFileW(archive.c_str());
+
+    // "abc": a matching MD5 alone is not enough once a SHA-256 is pinned.
+    medicat::MediCatReleaseInfo pinned = medicat::DefaultMediCatRelease();
+    pinned.fullBytes = 3;
+    pinned.md5 = "900150983cd24fb0d6963f7d28e17f72";
+    pinned.sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const std::wstring abc = WriteTempFile("abc");
+    medicat::MediCatArchiveInfo good = medicat::InspectMediCatArchive(abc, pinned);
+    Check(medicat::VerifyMediCatArchiveMd5(good, pinned, error), "an archive with matching MD5 and SHA-256 passes");
+    pinned.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    medicat::MediCatArchiveInfo bad = medicat::InspectMediCatArchive(abc, pinned);
+    Check(!medicat::VerifyMediCatArchiveMd5(bad, pinned, error), "a matching MD5 with a wrong SHA-256 is rejected");
+    Check(bad.state == medicat::MediCatArchiveState::HashMismatch, "a wrong SHA-256 is reported as a hash mismatch");
+
+    {
+        medicat::ArchiveLock lock;
+        std::wstring lockError;
+        Check(lock.Acquire(abc, lockError), "the archive can be locked");
+        const HANDLE writer = CreateFileW(abc.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                          nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        Check(writer == INVALID_HANDLE_VALUE, "a locked archive cannot be opened for writing");
+        if (writer != INVALID_HANDLE_VALUE) {
+            CloseHandle(writer);
+        }
+        Check(!DeleteFileW(abc.c_str()), "a locked archive cannot be deleted or replaced");
+        const HANDLE reader = CreateFileW(abc.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                          FILE_ATTRIBUTE_NORMAL, nullptr);
+        Check(reader != INVALID_HANDLE_VALUE, "a locked archive can still be read (hashing, 7-Zip)");
+        if (reader != INVALID_HANDLE_VALUE) {
+            CloseHandle(reader);
+        }
+    }
+    DeleteFileW(abc.c_str());
 }
 
 }  // namespace
@@ -281,6 +372,7 @@ int main() {
     TestPresenceCheck();
     TestUpdatePackInfo();
     TestReleaseTable();
+    TestMedicatTempDirIsProtected();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

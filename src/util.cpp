@@ -302,13 +302,23 @@ DWORD ParsePidDirName(const std::wstring& name) {
 
 }  // namespace
 
+namespace {
+std::mutex g_tempDirMutex;
+std::wstring cached;
+bool g_tempDirProtected = false;
+}  // namespace
+
+bool MedicatTempDirIsProtected() {
+    GetMedicatTempDir();
+    std::lock_guard<std::mutex> lock(g_tempDirMutex);
+    return g_tempDirProtected;
+}
+
 std::wstring GetMedicatTempDir() {
     // The installer is elevated and runs 7za.exe and aria2c.exe from here, so the folder must not be
     // writable by a normal process of the same user: a random name under %SystemRoot%\Temp, created
     // fresh with a DACL for SYSTEM and Administrators only. Falls back to the per-user temp folder.
-    static std::wstring cached;
-    static std::mutex cachedMutex;
-    std::lock_guard<std::mutex> lock(cachedMutex);
+    std::lock_guard<std::mutex> lock(g_tempDirMutex);
     if (!cached.empty()) {
         return cached;
     }
@@ -326,9 +336,16 @@ std::wstring GetMedicatTempDir() {
             }
             const std::wstring dir = JoinPath(JoinPath(windowsDir, L"Temp"), name);
 
-            PSECURITY_DESCRIPTOR descriptor = nullptr;
-            if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
-                                                                     SDDL_REVISION_1, &descriptor, nullptr)) {
+            // The owner may always rewrite the DACL, so it is set to Administrators too. If the process
+            // may not assign that owner, the creator becomes owner and only the DACL protects the folder.
+            static const wchar_t* const kDescriptors[] = {L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
+                                                          L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"};
+            for (const wchar_t* sddl : kDescriptors) {
+                PSECURITY_DESCRIPTOR descriptor = nullptr;
+                if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor,
+                                                                         nullptr)) {
+                    continue;
+                }
                 SECURITY_ATTRIBUTES attributes{};
                 attributes.nLength = sizeof(attributes);
                 attributes.lpSecurityDescriptor = descriptor;
@@ -336,6 +353,7 @@ std::wstring GetMedicatTempDir() {
                 LocalFree(descriptor);
                 if (created) {
                     cached = dir;
+                    g_tempDirProtected = true;
                     return cached;
                 }
             }
@@ -355,6 +373,32 @@ void CleanupMedicatTempOnExit() {
     {
         std::error_code removeEc;
         fs::remove_all(GetMedicatTempDir(), removeEc);
+    }
+
+    // Tool folders under %SystemRoot%\Temp left by runs that were killed or crashed.
+    wchar_t windowsDir[MAX_PATH]{};
+    const UINT windowsLen = GetWindowsDirectoryW(windowsDir, MAX_PATH);
+    if (windowsLen > 0 && windowsLen < MAX_PATH) {
+        std::error_code listEc;
+        const std::wstring prefix = L"MedicatInstaller-";
+        for (const fs::directory_entry& entry : fs::directory_iterator(JoinPath(windowsDir, L"Temp"), listEc)) {
+            const std::wstring name = entry.path().filename().wstring();
+            if (name.compare(0, prefix.size(), prefix) != 0) {
+                continue;
+            }
+            const DWORD attributes = GetFileAttributesW(entry.path().c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+                (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                continue;
+            }
+            const size_t dash = name.find(L'-', prefix.size());
+            const DWORD pid = ParsePidDirName(
+                name.substr(prefix.size(), dash == std::wstring::npos ? std::wstring::npos : dash - prefix.size()));
+            if (pid != 0 && !IsProcessRunning(pid)) {
+                std::error_code removeEc;
+                fs::remove_all(entry.path(), removeEc);
+            }
+        }
     }
 
     const std::wstring root = GetMedicatTempRoot();
