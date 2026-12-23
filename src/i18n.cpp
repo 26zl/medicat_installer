@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -11,6 +13,8 @@ namespace medicat::i18n {
 
 namespace {
 
+// Worker threads translate while the UI thread may switch language.
+std::shared_mutex g_mutex;
 std::wstring g_language = L"en";
 std::unordered_map<std::wstring, std::wstring> g_strings;
 
@@ -47,11 +51,13 @@ std::wstring DetectLanguage() {
 }
 
 std::wstring CurrentLanguage() {
+    std::shared_lock lock(g_mutex);
     return g_language;
 }
 
 bool Load(const std::wstring& languageCode) {
     std::wstring lang = languageCode.empty() ? DetectLanguage() : languageCode;
+    std::unique_lock lock(g_mutex);
     IndexLanguage(lang);
     if (g_strings.empty()) {
         lang = L"en";
@@ -62,6 +68,7 @@ bool Load(const std::wstring& languageCode) {
 }
 
 std::wstring Get(const std::wstring& key) {
+    std::shared_lock lock(g_mutex);
     const auto it = g_strings.find(key);
     if (it != g_strings.end()) {
         return it->second;
@@ -125,17 +132,18 @@ bool MatchI18nTemplate(const std::wstring& text, const std::wstring& pattern, st
 }
 
 std::wstring TranslateSingleToEnglish(const std::wstring& text) {
-    if (text.empty() || g_language == L"en") {
+    const std::wstring language = CurrentLanguage();
+    if (text.empty() || language == L"en") {
         return text;
     }
 
-    for (const auto& entry : generated::StringsFor(g_language)) {
+    for (const auto& entry : generated::StringsFor(language)) {
         if (text == entry.value) {
             return GetEnglish(entry.key);
         }
     }
 
-    for (const auto& entry : generated::StringsFor(g_language)) {
+    for (const auto& entry : generated::StringsFor(language)) {
         std::vector<std::wstring> args;
         if (MatchI18nTemplate(text, entry.value, args)) {
             return Format(GetEnglish(entry.key), args);
@@ -146,7 +154,7 @@ std::wstring TranslateSingleToEnglish(const std::wstring& text) {
 }
 
 std::wstring ToEnglish(const std::wstring& localizedText) {
-    if (localizedText.empty() || g_language == L"en") {
+    if (localizedText.empty() || CurrentLanguage() == L"en") {
         return localizedText;
     }
 

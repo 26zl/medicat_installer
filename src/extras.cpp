@@ -121,7 +121,14 @@ void RemoveDirectoryTree(const std::wstring& dir) {
                 continue;
             }
             const std::wstring child = JoinPath(dir, name);
-            if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+            if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+                // A link inside an unpacked archive: remove the link, never what it points to.
+                if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
+                    RemoveDirectoryW(child.c_str());
+                } else {
+                    DeleteFileW(child.c_str());
+                }
+            } else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                 RemoveDirectoryTree(child);
             } else {
                 DeleteFileW(child.c_str());

@@ -79,7 +79,7 @@ private:
                              VentoyInstallOptions ventoyInstall, std::wstring archive, std::wstring packBrowse,
                              std::wstring releaseVersion);
     void RunInstallThread(std::wstring drive, bool format, bool runVentoy, std::wstring pinVersion,
-                          VentoyInstallOptions ventoyInstall, std::wstring packBrowse);
+                          VentoyInstallOptions ventoyInstall, std::wstring packBrowse, std::wstring archive);
     void RunVerifyThread(std::wstring drive, std::wstring packBrowse = L"");
     void RunReExtractThread(std::wstring drive, std::wstring archive, std::vector<std::wstring> failures);
     void RunApplyUpdatePackThread(std::wstring drive, std::wstring packBrowse);
@@ -119,6 +119,7 @@ private:
     HeadlessResult headlessResult_;
     std::string sessionId_;
     std::chrono::steady_clock::time_point sessionStart_{};
+    std::wstring chosenDriveFingerprint_;  // DriveFingerprint() when the drive was chosen, re-checked before the wipe
     bool uploadLogsRequested_ = false;  // /upload-logs
     struct PendingFailure {
         std::string sessionId;

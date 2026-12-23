@@ -219,6 +219,10 @@ def main(argv: list[str] | None = None) -> int:
         selected = all_versions[: max(args.count, 1)]
     else:
         selected = [normalize_version(part) for part in args.versions.split(",") if normalize_version(part)]
+        bad = [version for version in selected if not re.fullmatch(r"[0-9]+(\.[0-9]+)+", version)]
+        if bad:
+            print(f"Invalid Ventoy version(s): {', '.join(bad)}", file=sys.stderr)
+            return 2
 
     if not selected:
         print("No versions selected", file=sys.stderr)

@@ -25,6 +25,9 @@ std::wstring ReadTextFile(const std::wstring& path) {
         return L"";
     }
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (content.rfind("\xEF\xBB\xBF", 0) == 0) {
+        content.erase(0, 3);  // Notepad's UTF-8 byte order mark
+    }
     while (!content.empty() && (content.back() == '\r' || content.back() == '\n' || content.back() == ' ')) {
         content.pop_back();
     }
@@ -131,13 +134,6 @@ bool ParseVentoyZipFileName(const std::wstring& fileName, std::wstring& version)
     return !version.empty();
 }
 
-bool LocalVentoyMatches(const std::wstring& installerRoot, const std::wstring& targetVersion) {
-    const std::wstring ventoyExe = JoinPath(installerRoot, L"Ventoy2Disk\\Ventoy2Disk.exe");
-    const std::wstring versionFile = JoinPath(installerRoot, L"Ventoy2Disk\\ventoy\\version");
-    const std::wstring localVersion = NormalizeVersion(ReadTextFile(versionFile));
-    return FileExists(ventoyExe) && !localVersion.empty() && localVersion == targetVersion;
-}
-
 }  // namespace
 
 std::wstring GetOfflineDirectory() {
@@ -231,14 +227,12 @@ bool ResolveOfflineVentoyVersion(const std::wstring& pinVersion, std::wstring& v
     return FindNewestCachedVentoyVersion(version);
 }
 
-bool CanInstallVentoyOffline(const std::wstring& installerRoot, const std::wstring& pinVersion) {
+// A Ventoy2Disk folder beside the installer is no longer used: the elevated installer runs Ventoy only
+// from its protected tool folder, so a cached zip is required.
+bool CanInstallVentoyOffline(const std::wstring& /*installerRoot*/, const std::wstring& pinVersion) {
     std::wstring version;
     if (!ResolveOfflineVentoyVersion(pinVersion, version)) {
         return false;
-    }
-
-    if (LocalVentoyMatches(installerRoot, version)) {
-        return true;
     }
 
     return OfflineVentoyZipExists(version);

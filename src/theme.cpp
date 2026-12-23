@@ -131,7 +131,7 @@ void ApplyHolidayPaletteIfNeeded() {
 
     // Keep the dark base; swap teal accents for festive red / green hover.
     g_palette.accent = RGB(196, 54, 54);
-    g_palette.accentHover = RGB(46, 140, 72);
+    g_palette.accentHover = RGB(36, 120, 60);
     g_palette.accentPressed = RGB(160, 40, 40);
     g_palette.progressFill = RGB(196, 54, 54);
     g_palette.border = RGB(72, 58, 58);
@@ -387,24 +387,29 @@ void PaintFlatIconButton(HDC hdc, const RECT& rc, HICON icon, const ButtonStyle 
     DrawIconEx(hdc, x, y, icon, iconSize, iconSize, 0, nullptr, DI_NORMAL);
 }
 
+// The Make*Font functions return one shared font each, for the process lifetime: callers never delete them.
 HFONT MakeUiFont() {
-    return CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    static const HFONT font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    return font;
 }
 
 HFONT MakeTitleFont() {
-    return CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    static const HFONT font = CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI Semibold");
+    return font;
 }
 
 HFONT MakeSubtitleFont() {
-    return CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    static const HFONT font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
+    return font;
 }
 
 HFONT MakeLogFont() {
-    return CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+    static const HFONT font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Cascadia Mono");
+    return font;
 }
 
 void EnableDarkMode(HWND hwnd) {
@@ -470,7 +475,7 @@ void PaintProgressBar(HDC hdc, const RECT& rc, const int percent, const std::wst
 
     const int saved = SaveDC(hdc);
     IntersectClipRect(hdc, inner.left, inner.top, inner.left + fillWidth, inner.bottom);
-    SetTextColor(hdc, RGB(18, 18, 22));
+    SetTextColor(hdc, IsHolidayThemeActive() ? RGB(255, 255, 255) : RGB(18, 18, 22));
     DrawTextW(hdc, text.c_str(), -1, &inner, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     RestoreDC(hdc, saved);
 
@@ -533,7 +538,8 @@ void PaintFlatButton(HDC hdc, const RECT& rc, const wchar_t* text, HFONT font, c
             fillColor = ColorFromRef(g_palette.accent);
             borderColor = ColorFromRef(g_palette.accent);
         }
-        textColor = Gdiplus::Color(255, 18, 22, 24);
+        // Dark text on the red holiday accent is only 3.4:1; white is 5.3:1.
+        textColor = IsHolidayThemeActive() ? Gdiplus::Color(255, 255, 255, 255) : Gdiplus::Color(255, 18, 22, 24);
     } else {
         if (state == ButtonState::Pressed) {
             fillColor = Gdiplus::Color(255, 40, 40, 46);

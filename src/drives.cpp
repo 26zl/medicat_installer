@@ -513,6 +513,7 @@ bool TryAddDrive(std::vector<DriveInfo>& drives, wchar_t letter, const std::wstr
     info.kind = kind;
     info.totalBytes = totalBytes.QuadPart;
     info.freeBytes = freeBytesAvailable.QuadPart;
+    info.diskId = DiskFingerprint(info.letter);
 
     const auto freeGb = static_cast<uint64_t>(info.freeBytes / (1024ULL * 1024ULL * 1024ULL));
     const auto totalGb = static_cast<uint64_t>(info.totalBytes / (1024ULL * 1024ULL * 1024ULL));
@@ -627,6 +628,32 @@ bool IdentityMatches(const DriveIdentity& a, const DriveIdentity& b) {
     return false;
 }
 
+// True when the volume lives on a physical disk that also holds a protected drive (the system disk, or the
+// stick the installer runs from), even if the volume itself has another letter.
+bool SharesDiskWithProtectedDrive(const wchar_t letter) {
+    std::vector<DWORD> mine;
+    if (!GetVolumeDiskNumbers(letter, mine)) {
+        return false;
+    }
+    for (const wchar_t protectedLetter : GetProtectedDriveLetters()) {
+        if (protectedLetter == letter) {
+            continue;
+        }
+        std::vector<DWORD> theirs;
+        if (!GetVolumeDiskNumbers(protectedLetter, theirs)) {
+            continue;
+        }
+        for (const DWORD a : mine) {
+            for (const DWORD b : theirs) {
+                if (a == b) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
 std::wstring ProtectedDriveLettersForPaths(const std::wstring& windowsDirectory, const std::wstring& installerPath) {
@@ -656,7 +683,8 @@ std::wstring GetProtectedDriveLetters() {
 
 bool IsProtectedDrive(const std::wstring& driveLetter) {
     const wchar_t letter = NormalizeDriveLetter(driveLetter);
-    return letter != L'\0' && GetProtectedDriveLetters().find(letter) != std::wstring::npos;
+    return letter != L'\0' && (GetProtectedDriveLetters().find(letter) != std::wstring::npos ||
+                               SharesDiskWithProtectedDrive(letter));
 }
 
 std::vector<DriveInfo> ListTargetDrives(const bool includeAllDrives) {
@@ -671,6 +699,9 @@ std::vector<DriveInfo> ListTargetDrives(const bool includeAllDrives) {
         }
         const int bit = letter - L'A';
         if ((mask & (1u << bit)) == 0) {
+            continue;
+        }
+        if (SharesDiskWithProtectedDrive(letter)) {
             continue;
         }
 
@@ -719,6 +750,31 @@ DriveIdentity GetDriveIdentity(const std::wstring& driveLetter) {
     return identity;
 }
 
+std::wstring DiskFingerprint(const std::wstring& driveLetter) {
+    const DriveIdentity identity = GetDriveIdentity(driveLetter);
+    if (!identity.valid) {
+        return L"";
+    }
+    std::wostringstream out;
+    for (const DWORD diskNumber : identity.diskNumbers) {
+        const DiskDeviceInfo info = QueryDiskDeviceInfo(diskNumber);
+        out << diskNumber << L"|" << info.serial << L"|" << info.vendor << L"|" << info.product << L"|"
+            << info.sizeBytes << L";";
+    }
+    return out.str();
+}
+
+std::wstring DriveFingerprint(const std::wstring& driveLetter) {
+    const std::wstring disk = DiskFingerprint(driveLetter);
+    return disk.empty() ? disk : disk + std::to_wstring(GetDriveTotalBytes(driveLetter));
+}
+
+bool IsAnotherDisk(const std::vector<DriveInfo>& before, const DriveInfo& now) {
+    const auto old = std::find_if(before.begin(), before.end(),
+                                  [&](const DriveInfo& drive) { return drive.letter == now.letter; });
+    return old != before.end() && !old->diskId.empty() && old->diskId != now.diskId;
+}
+
 DiskDeviceInfo QueryDiskDeviceInfo(const DWORD diskNumber) {
     DiskDeviceInfo info;
     info.diskNumber = diskNumber;
@@ -745,6 +801,12 @@ DiskDeviceInfo QueryDiskDeviceInfo(const DWORD diskNumber) {
     DWORD returned = 0;
     const BOOL ok = DeviceIoControl(disk, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), buffer,
                                     sizeof(buffer), &returned, nullptr);
+    DISK_GEOMETRY_EX geometry{};
+    DWORD geometryBytes = 0;
+    if (DeviceIoControl(disk, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nullptr, 0, &geometry, sizeof(geometry),
+                        &geometryBytes, nullptr)) {
+        info.sizeBytes = static_cast<uint64_t>(geometry.DiskSize.QuadPart);
+    }
     CloseHandle(disk);
     if (ok && returned >= sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
         const auto* desc = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR*>(buffer);
@@ -984,7 +1046,7 @@ DestinationDriveStatus CheckDestinationDrive(const std::wstring& root, std::wstr
 }
 
 uint64_t GetArchiveUncompressedSize(const std::wstring& sevenZipExe, const std::wstring& archivePath) {
-    const std::wstring listOut = JoinPath(GetExeDirectory(), L"_7za_list_tmp.txt");
+    const std::wstring listOut = JoinPath(GetMedicatTempDir(), L"_7za_list_tmp.txt");
     DeleteFileW(listOut.c_str());
 
     // Full path: without it CreateProcess looks for cmd.exe beside the (elevated) installer first.

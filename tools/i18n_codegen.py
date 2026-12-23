@@ -67,6 +67,9 @@ def escape_cpp(value: str) -> str:
             out.append("\\r")
         elif ch == "\t":
             out.append("\\t")
+        elif ord(ch) > 0xFFFF:
+            # A \u escape in the surrogate range is ill-formed C++; the compiler encodes \U as a pair.
+            out.append(f"\\U{ord(ch):08x}")
         elif ord(ch) < 0x20 or ord(ch) > 0x7E:
             out.append(f"\\u{ord(ch):04x}")
         else:
@@ -74,8 +77,31 @@ def escape_cpp(value: str) -> str:
     return "".join(out)
 
 
+def ident(lang: str) -> str:
+    """Language code as a C++ identifier part (pt-BR -> pt_BR)."""
+    return re.sub(r"\W", "_", lang)
+
+
+def check_parity(data: dict) -> list[str]:
+    """Every language needs the keys and the {n} placeholders of English."""
+    problems: list[str] = []
+    en = dict(flatten(data["en"]))
+    for lang, value in data.items():
+        if lang == "en" or not isinstance(value, dict):
+            continue
+        rows = dict(flatten(value))
+        for key in sorted(set(en) - set(rows)):
+            problems.append(f"{lang}: missing key {key}")
+        for key in sorted(set(rows) - set(en)):
+            problems.append(f"{lang}: extra key {key}")
+        for key in sorted(set(en) & set(rows)):
+            if sorted(re.findall(r"\{\d+\}", en[key])) != sorted(re.findall(r"\{\d+\}", rows[key])):
+                problems.append(f"{lang}: placeholders of {key} differ from English")
+    return problems
+
+
 def emit_language(lang: str, rows: list[tuple[str, str]]) -> str:
-    lines = [f"inline const std::vector<Entry>& Strings_{lang}() {{",
+    lines = [f"inline const std::vector<Entry>& Strings_{ident(lang)}() {{",
              "    static const std::vector<Entry> data = {"]
     for key, value in rows:
         lines.append(f'        {{L"{escape_cpp(key)}", L"{escape_cpp(value)}"}},')
@@ -95,6 +121,10 @@ def main() -> int:
         return 1
 
     data = json.loads(src.read_text(encoding="utf-8"))
+    problems = check_parity(data)
+    if problems:
+        # Missing keys fall back to English at run time, so this warns instead of failing the build.
+        print("i18n parity warnings:\n" + "\n".join(problems), file=sys.stderr)
     en_rows = flatten(data["en"])
     languages = sorted(lang for lang, value in data.items() if isinstance(value, dict))
     if "cat" not in languages:
@@ -125,7 +155,7 @@ def main() -> int:
 
     chunks.append("inline const std::vector<Entry>& StringsFor(const std::wstring& lang) {")
     for lang in languages:
-        chunks.append(f'    if (lang == L"{lang}") {{ return Strings_{lang}(); }}')
+        chunks.append(f'    if (lang == L"{lang}") {{ return Strings_{ident(lang)}(); }}')
     chunks.append("    return Strings_en();")
     chunks.append("}")
     chunks.append("")

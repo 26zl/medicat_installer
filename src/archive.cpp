@@ -1,5 +1,6 @@
 #include "archive.h"
 
+#include <cstring>
 #include <cwctype>
 
 #include <windows.h>
@@ -208,8 +209,15 @@ bool VerifySolidMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release,
         return false;
     }
 
+    // One read for both digests: the archive is about 23 GB.
+    const bool checkSha256 = release.sha256 != nullptr && release.sha256[0] != '\0';
     std::string md5Hex;
-    if (!ComputeFileMd5(info.path, md5Hex, error, nullptr, onProgress)) {
+    std::string sha256Hex;
+    if (checkSha256) {
+        if (!ComputeFileMd5AndSha256(info.path, md5Hex, sha256Hex, error, nullptr, onProgress)) {
+            return false;
+        }
+    } else if (!ComputeFileMd5(info.path, md5Hex, error, nullptr, onProgress)) {
         return false;
     }
     info.md5Hex = md5Hex;
@@ -218,6 +226,14 @@ bool VerifySolidMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release,
         info.state = MediCatArchiveState::HashMismatch;
         info.expectedMd5Hex = release.md5;
         error = L"MD5 mismatch";
+        return false;
+    }
+
+    if (checkSha256 && _stricmp(sha256Hex.c_str(), release.sha256) != 0) {
+        info.state = MediCatArchiveState::HashMismatch;
+        info.expectedMd5Hex = release.md5;
+        error = L"The MD5 is right, but the SHA-256 is " + Utf8ToWide(sha256Hex) + L" instead of " +
+                Utf8ToWide(release.sha256);
         return false;
     }
 
@@ -388,6 +404,38 @@ bool VerifyMediCatArchiveMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo&
     return VerifySolidMd5(info, release, error, onProgress);
 }
 
+ArchiveLock::~ArchiveLock() {
+    for (const HANDLE handle : handles_) {
+        CloseHandle(handle);
+    }
+}
+
+bool ArchiveLock::Acquire(const std::wstring& path, std::wstring& error) {
+    std::vector<std::wstring> files{path};
+    const std::wstring directoryOfPath = ParentDirectory(path);
+    if (IsSplitZipPath(path) || (!FileExists(path) && AnySplitPartExistsInDirectory(directoryOfPath))) {
+        files.clear();
+        const std::wstring& directory = directoryOfPath;
+        for (size_t i = 0; i < kMediCatSplitPartCount; ++i) {
+            files.push_back(JoinPath(directory, kMediCatSplitParts[i].fileName));
+        }
+    }
+    for (const std::wstring& file : files) {
+        const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                          FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (handle == INVALID_HANDLE_VALUE) {
+            const DWORD code = GetLastError();
+            if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) {
+                continue;  // reported as missing by the archive check that follows
+            }
+            error = L"Could not open " + file + L": " + FormatWindowsError(code);
+            return false;
+        }
+        handles_.push_back(handle);
+    }
+    return true;
+}
+
 bool IsMediCatArchiveReadyForInstall(
     const std::wstring& path, const MediCatReleaseInfo& release, std::wstring& userMessage,
     std::wstring& userTitle, const std::function<void(const std::wstring&)>& onStatus,
@@ -438,10 +486,16 @@ bool IsMediCatArchiveReadyForInstall(
             !info.failingPartName.empty() ? info.failingPartName : info.displayName;
 
         if (info.state == MediCatArchiveState::HashMismatch) {
+            const bool onlySha256Differs = Md5HexEquals(info.md5Hex, info.expectedMd5Hex.c_str());
             if (onLog) {
-                onLog(i18n::Tr(L"log.archive_hash_mismatch", FormatMd5HexForDisplay(info.md5Hex), expectedMd5));
+                onLog(onlySha256Differs ? hashError
+                                        : i18n::Tr(L"log.archive_hash_mismatch", FormatMd5HexForDisplay(info.md5Hex),
+                                                   expectedMd5));
             }
             userMessage = i18n::Tr(L"messages.archive_corrupt", corruptName.c_str(), expectedMd5);
+            if (onlySha256Differs) {
+                userMessage += L"\n\n" + hashError;
+            }
             userTitle = i18n::Tr(L"titles.archive_corrupt");
             return false;
         }

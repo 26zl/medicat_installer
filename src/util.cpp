@@ -1,14 +1,19 @@
 #include "util.h"
 
+#include <windows.h>
+#include <bcrypt.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <shlwapi.h>
-#include <windows.h>
 
 #include <algorithm>
 #include <cwchar>
 #include <filesystem>
+#include <mutex>
 #include <sstream>
 #include <vector>
+
+#pragma comment(lib, "bcrypt.lib")
 
 namespace medicat {
 
@@ -175,6 +180,8 @@ FILETIME NewestKnownCliLogWriteTime(const std::wstring& logsDir, const std::wstr
     return newest;  // zeroed if none known
 }
 
+// Only for logs left by versions that ran Ventoy2Disk beside the exe; now RunVentoyInstall copies cli_log.txt
+// from the protected tool folder into logs\ right after each run.
 void PullVentoyCliLogIntoLogs(const std::wstring& exeDir, const std::wstring& logsDir,
                               const std::wstring& archiveDir) {
     const std::wstring ventoyCli = JoinPath(JoinPath(exeDir, L"Ventoy2Disk"), L"cli_log.txt");
@@ -244,7 +251,7 @@ void PrepareInstallerLogs() {
     CreateDirectoryW(archiveDir.c_str(), nullptr);
 
     for (const wchar_t* name : kSessionLogFiles) {
-        // cli_* live under Ventoy2Disk historically; others may sit beside the exe.
+        // cli_* lived under Ventoy2Disk beside the exe in earlier versions; others may sit beside the exe.
         if (wcsncmp(name, L"cli_", 4) == 0) {
             continue;
         }
@@ -297,17 +304,106 @@ DWORD ParsePidDirName(const std::wstring& name) {
 
 }  // namespace
 
+namespace {
+std::mutex g_tempDirMutex;
+std::wstring g_toolFolder;  // path of this run's tool folder, empty until first use
+bool g_tempDirProtected = false;
+}  // namespace
+
+bool MedicatTempDirIsProtected() {
+    GetMedicatTempDir();
+    std::lock_guard<std::mutex> lock(g_tempDirMutex);
+    return g_tempDirProtected;
+}
+
 std::wstring GetMedicatTempDir() {
+    // The installer is elevated and runs 7za.exe and aria2c.exe from here, so the folder must not be
+    // writable by a normal process of the same user: a random name under %SystemRoot%\Temp, created
+    // fresh with a DACL for SYSTEM and Administrators only. Falls back to the per-user temp folder.
+    std::lock_guard<std::mutex> lock(g_tempDirMutex);
+    if (!g_toolFolder.empty()) {
+        return g_toolFolder;
+    }
+
+    wchar_t windowsDir[MAX_PATH]{};
+    const UINT windowsLen = GetWindowsDirectoryW(windowsDir, MAX_PATH);
+    if (windowsLen > 0 && windowsLen < MAX_PATH) {
+        BYTE random[8]{};
+        if (BCryptGenRandom(nullptr, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0) {
+            static const wchar_t kHex[] = L"0123456789abcdef";
+            std::wstring name = L"MedicatInstaller-" + std::to_wstring(GetCurrentProcessId()) + L"-";
+            for (const BYTE byte : random) {
+                name.push_back(kHex[byte >> 4]);
+                name.push_back(kHex[byte & 0x0F]);
+            }
+            const std::wstring dir = JoinPath(JoinPath(windowsDir, L"Temp"), name);
+
+            // The owner may always rewrite the DACL, so it is set to Administrators too. If the process
+            // may not assign that owner, the creator becomes owner and only the DACL protects the folder.
+            static const wchar_t* const kDescriptors[] = {L"O:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
+                                                          L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"};
+            for (const wchar_t* sddl : kDescriptors) {
+                PSECURITY_DESCRIPTOR descriptor = nullptr;
+                if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, SDDL_REVISION_1, &descriptor,
+                                                                         nullptr)) {
+                    continue;
+                }
+                SECURITY_ATTRIBUTES attributes{};
+                attributes.nLength = sizeof(attributes);
+                attributes.lpSecurityDescriptor = descriptor;
+                const BOOL created = CreateDirectoryW(dir.c_str(), &attributes);
+                LocalFree(descriptor);
+                if (created) {
+                    g_toolFolder = dir;
+                    g_tempDirProtected = true;
+                    return g_toolFolder;
+                }
+            }
+        }
+    }
+
     const std::wstring root = GetMedicatTempRoot();
     CreateDirectoryW(root.c_str(), nullptr);
-
-    const std::wstring dir = JoinPath(root, std::to_wstring(GetCurrentProcessId()));
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir;
+    g_toolFolder = JoinPath(root, std::to_wstring(GetCurrentProcessId()));
+    CreateDirectoryW(g_toolFolder.c_str(), nullptr);
+    return g_toolFolder;
 }
 
 void CleanupMedicatTempOnExit() {
     namespace fs = std::filesystem;
+
+    {
+        std::error_code removeEc;
+        fs::remove_all(GetMedicatTempDir(), removeEc);
+    }
+
+    // Tool folders under %SystemRoot%\Temp left by runs that were killed or crashed.
+    wchar_t windowsDir[MAX_PATH]{};
+    const UINT windowsLen = GetWindowsDirectoryW(windowsDir, MAX_PATH);
+    if (windowsLen > 0 && windowsLen < MAX_PATH) {
+        std::error_code listEc;
+        const std::wstring prefix = L"MedicatInstaller-";
+        for (fs::directory_iterator it(JoinPath(windowsDir, L"Temp"), listEc), end; !listEc && it != end;
+             it.increment(listEc)) {
+            const fs::directory_entry& entry = *it;
+            const std::wstring name = entry.path().filename().wstring();
+            if (name.compare(0, prefix.size(), prefix) != 0) {
+                continue;
+            }
+            const DWORD attributes = GetFileAttributesW(entry.path().c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+                (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+                continue;
+            }
+            const size_t dash = name.find(L'-', prefix.size());
+            const DWORD pid = ParsePidDirName(
+                name.substr(prefix.size(), dash == std::wstring::npos ? std::wstring::npos : dash - prefix.size()));
+            if (pid != 0 && !IsProcessRunning(pid)) {
+                std::error_code removeEc;
+                fs::remove_all(entry.path(), removeEc);
+            }
+        }
+    }
 
     const std::wstring root = GetMedicatTempRoot();
     if (root.empty()) {
@@ -320,10 +416,8 @@ void CleanupMedicatTempOnExit() {
     }
 
     const DWORD currentPid = GetCurrentProcessId();
-    for (const fs::directory_entry& entry : fs::directory_iterator(root, ec)) {
-        if (ec) {
-            break;
-        }
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::directory_entry& entry = *it;
 
         if (!entry.is_directory(ec)) {
             fs::remove(entry.path(), ec);
@@ -619,10 +713,8 @@ std::wstring ExpandEnvironmentPath(const wchar_t* pathTemplate) {
 
 bool TryKnownTorrentClients(const wchar_t* magnetUrl) {
     static const wchar_t* kTorrentClientPaths[] = {
-        L"%LocalAppData%\\Programs\\qBittorrent\\qbittorrent.exe",
         L"%ProgramFiles%\\qBittorrent\\qbittorrent.exe",
         L"%ProgramFiles(x86)%\\qBittorrent\\qbittorrent.exe",
-        L"%AppData%\\uTorrent\\uTorrent.exe",
         L"%ProgramFiles%\\BitTorrent\\BitTorrent.exe",
         L"%ProgramFiles(x86)%\\BitTorrent\\BitTorrent.exe",
         L"%ProgramFiles%\\Deluge\\deluge.exe",

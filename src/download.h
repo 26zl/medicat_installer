@@ -11,7 +11,8 @@ void SetAria2cPath(const std::wstring& path);
 // Small HTTPS fetch for metadata the checks depend on (GitHub API, sha256.txt): a plain-HTTP URL or
 // a redirect from HTTPS to HTTP fails the request.
 bool HttpGet(const std::wstring& url, std::wstring& body, std::wstring& error);
-int HttpPostJson(const std::wstring& url, const std::string& jsonBody, const std::wstring& bearerToken,
+// signingKey is the ingest secret: it is used to HMAC-sign the request and is never sent on the wire.
+int HttpPostJson(const std::wstring& url, const std::string& jsonBody, const std::wstring& signingKey,
                  std::wstring& error);
 
 struct HttpMultipartResult {
@@ -21,7 +22,7 @@ struct HttpMultipartResult {
     std::wstring error;
 };
 
-HttpMultipartResult HttpPostMultipartUpload(const std::wstring& url, const std::wstring& bearerToken,
+HttpMultipartResult HttpPostMultipartUpload(const std::wstring& url, const std::wstring& signingKey,
                                             const std::wstring& sessionId, const std::string& manifestJson,
                                             const std::wstring& zipPath);
 // Payload download (aria2c when bundled, WinHTTP otherwise). Every redirect is followed, HTTPS to

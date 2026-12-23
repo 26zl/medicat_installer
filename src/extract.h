@@ -28,6 +28,11 @@ using ProgressCallback = std::function<void(const ExtractProgress&)>;
 // User-facing text: exit code line plus a short detail excerpt (for dialogs).
 std::wstring FormatExtractFailureMessage(const ExtractResult& result);
 
+// The 7-Zip command line of an extract; listPath (UTF-8 list file of entries) is empty for a full extract.
+// Shared with the tests, which run the bundled 7za with exactly this line.
+std::wstring BuildExtractCommandLine(const std::wstring& sevenZipExe, const std::wstring& archivePath,
+                                     const std::wstring& dest, const std::wstring& listPath = L"");
+
 ExtractResult Extract7zArchive(
     const std::wstring& sevenZipExe,
     const std::wstring& archivePath,

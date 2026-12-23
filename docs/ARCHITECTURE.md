@@ -68,7 +68,7 @@ medicat_installer/
 └── README.md
 ```
 
-**Runtime layout (beside exe):** `logs/` (`medicat_installer.log`, the tool logs and `failed_files.txt`; earlier sessions rotate into `logs/archive/<timestamp>/`), `Ventoy2Disk/` after Ventoy download, optional `offline/` cache. MediCat `*.7z` is user-supplied or downloaded via UI. Preferences live in `%AppData%\MedicatInstaller\preferences.json`.
+**Runtime layout (beside exe):** `logs/` (`medicat_installer.log`, the tool logs and `failed_files.txt`; earlier sessions rotate into `logs/archive/<timestamp>/`), optional `offline/` cache (a Ventoy zip kept there is copied into the protected tool folder before use; Ventoy2Disk is unpacked and run there, not beside the exe). MediCat `*.7z` is user-supplied or downloaded via UI. Preferences live in `%AppData%\MedicatInstaller\preferences.json`.
 
 ---
 
@@ -180,7 +180,7 @@ Detection: physical-disk layout matching Ventoy2Disk (`VTOYEFI` 32 MiB EFI parti
 2. **cmake/unified** configures two ExternalProjects (x64 and Win32) of the root `CMakeLists.txt` and stages both exes into `build/Release/`.
 3. Per architecture, custom commands run **gen_spec.py**, **i18n_codegen.py**, **fetch_ventoy_versions.py**, **prepare_md5_bundle.py**, **prepare_aria2_bundle.py**, **prepare_discord_icon.py** and **generate_ingest_token.py**.
 4. **bundle.rc** (from `res/bundle.rc.in`) carries the icons, a VERSIONINFO block with the version from `build_number.txt`, `7za.exe`, gzipped `aria2c.exe` and the gzipped `MedicatFiles.md5`.
-5. Output: `build/Release/MedicatInstaller.exe` and `MedicatInstaller-x86.exe` (single-file distribution; tools extracted to `%TEMP%\MedicatInstaller\{pid}\` at runtime). `-DMEDICAT_BUILD_TESTS=ON` adds `MedicatTests.exe`.
+5. Output: `build/Release/MedicatInstaller.exe` and `MedicatInstaller-x86.exe` (single-file distribution; tools extracted at runtime to a random `%SystemRoot%\Temp\MedicatInstaller-<pid>-<random>` folder that only SYSTEM and Administrators can write to). `-DMEDICAT_BUILD_TESTS=ON` adds `MedicatTests.exe`.
 6. **Static CRT (`/MT`)** - no Visual C++ Redistributable required on end-user machines; the linker sets `requireAdministrator`.
 
 ---
@@ -192,7 +192,7 @@ Everything is written to `logs/` beside the exe; the previous sessions rotate in
 | File | Writer | When |
 |------|--------|------|
 | `medicat_installer.log` | `log.cpp`, `debug.cpp` | Every session (includes diagnostic sections) |
-| `ventoy.log` | `ventoy.cpp` | Ventoy2Disk output during install or update |
+| `ventoy.log` | `ventoy.cpp` | Ventoy2Disk output during install or update (the tool runs in the protected folder; `cli_log.txt` is copied into `logs/` after each run) |
 | `extract.log` | `extract.cpp` | Full 7za extract |
 | `reextract.log` | `extract.cpp` | Selective re-extract |
 | `aria.log` | `download.cpp` | aria2c HTTP/torrent download |

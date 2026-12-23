@@ -5,7 +5,7 @@
 #   tools/sync_upstream.sh            merge upstream/main into main
 #   tools/sync_upstream.sh --dry-run  only show what is new
 #   tools/sync_upstream.sh --linux    also merge upstream's linux branch into linux/
-#   tools/sync_upstream.sh --push     push main to origin when the merge and checks pass
+#   tools/sync_upstream.sh --push     push the merge to a sync/upstream-<date> branch (never main) for a pull request
 #
 # .github/workflows/upstream-sync.yml runs the same every Monday and opens a pull request here.
 # One-time setup for a fresh clone: git remote set-url --push upstream no_push,
@@ -118,8 +118,10 @@ fi
 
 regenerate
 echo "Merged. Review with: git log --oneline origin/main..main"
+syncBranch="sync/upstream-$(date -u +%Y%m%d)"
 if $PUSH; then
-	git push origin main
+	git push origin "HEAD:refs/heads/$syncBranch"
+	echo "Open the pull request: gh pr create -R 26zl/medicat_installer --base main --head $syncBranch"
 else
-	echo "Push when happy: git push origin main"
+	echo "Push for review when happy: git push origin HEAD:refs/heads/$syncBranch"
 fi

@@ -6,15 +6,18 @@ Base URL: `https://telemetry.medicatusb.com` (production) or `http://127.0.0.1:8
 
 ## Authentication
 
-Every ingest request carries the build's ingest token:
+Every ingest request is signed with the build's ingest secret, which is never sent. The client adds two headers:
 
 ```http
-Authorization: Bearer <INGEST_TOKEN>
+X-Medicat-Timestamp: <unix seconds>
+X-Medicat-Signature: <hex HMAC-SHA256>
 ```
+
+The signature is the HMAC-SHA256, keyed with the ingest secret, over `<timestamp>\nPOST\n<url path>\n` followed by the exact request body (the whole multipart payload for uploads).
 
 | Status | Body | Meaning |
 |--------|------|---------|
-| 401 | `{"error": "unauthorized"}` | Missing or wrong token |
+| 401 | `{"error": "unauthorized"}` | Missing, stale or wrong signature |
 | 503 | `{"error": "ingest_not_configured"}` | The server has no `INGEST_TOKEN` set |
 
 ## Session reports
@@ -68,10 +71,13 @@ The keyword is `MEDICAT-` plus 6 to 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ2
 ## Example
 
 ```bash
+body='{"session_id":"…","client":"MedicatInstaller","operation":"launch","outcome":"opened"}'
+ts=$(date +%s)
+sig=$(printf '%s\nPOST\n/v1/sessions\n%s' "$ts" "$body" | openssl dgst -sha256 -hmac "$INGEST_TOKEN" -hex | sed 's/^.* //')
 curl -sS -X POST \
-  -H "Authorization: Bearer $INGEST_TOKEN" \
+  -H "X-Medicat-Timestamp: $ts" -H "X-Medicat-Signature: $sig" \
   -H "Content-Type: application/json" \
-  -d '{"session_id":"…","client":"MedicatInstaller","operation":"launch","outcome":"opened"}' \
+  -d "$body" \
   "https://telemetry.medicatusb.com/v1/sessions"
 ```
 

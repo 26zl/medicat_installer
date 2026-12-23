@@ -4,7 +4,7 @@
 # WITHOUT ANY WARRANTY; the license text is linux/LICENSE in https://github.com/26zl/medicat_installer,
 # where this script is maintained. Modified in that fork since September 2026; see linux/CHANGELOG.md.
 
-ScriptVersion="0026"
+ScriptVersion="0027"
 
 # See CHANGELOG.md for changes.
 #
@@ -123,6 +123,7 @@ VerifyResult=""           # ok | failed | skipped
 FailedListFile=""
 MedicatMount=""
 MountedByUs=false
+driveFingerprint=""       # set by selectDisk, re-checked right before the wipe
 
 # Dependencies: package names per distro for each required command.
 declare -A depCommands=(
@@ -754,12 +755,31 @@ function dependenciesHandler() {
 	fi
 }
 
-# Fetch a URL to stdout with wget or curl (small files only: API JSON, manifest).
+# Fetch a URL to stdout (small files only: API JSON, checksum lists, manifest). https only, also across
+# redirects: curl enforces that itself; wget's --https-only applies to recursive mode only, so wget
+# follows redirects here by hand and refuses a hop that is not https.
 function fetchText() {
-	if command -v wget >/dev/null 2>&1; then
-		wget -q -O - -- "$1"
-	elif command -v curl >/dev/null 2>&1; then
-		curl -fsSL -- "$1"
+	if command -v curl >/dev/null 2>&1; then
+		curl -fsSL --proto '=https' --proto-redir '=https' -- "$1"
+	elif command -v wget >/dev/null 2>&1; then
+		local url="$1" hdr loc
+		hdr=$(mktemp) || return 1
+		for _ in 1 2 3 4 5; do
+			if [[ "$url" != https://* ]]; then
+				rm -f "$hdr"
+				return 1
+			fi
+			if wget -q -S --max-redirect=0 -O - -- "$url" 2>"$hdr"; then
+				rm -f "$hdr"
+				return 0
+			fi
+			loc=$(awk 'tolower($1) == "location:" { print $2 }' "$hdr" | tail -n 1 | tr -d '\r')
+			[[ -n "$loc" ]] || break
+			[[ "$loc" == /* ]] && loc="${url%%://*}://$(printf '%s' "${url#*://}" | cut -d/ -f1)$loc"
+			url="$loc"
+		done
+		rm -f "$hdr"
+		return 1
 	else
 		return 1
 	fi
@@ -776,7 +796,7 @@ function fetchFile() {
 	elif command -v wget >/dev/null 2>&1; then
 		wget -c -O "$dir/$name" -- "$url"
 	elif command -v curl >/dev/null 2>&1; then
-		curl -L -C - -o "$dir/$name" -- "$url"
+		curl -L --proto '=https' --proto-redir '=https' -C - -o "$dir/$name" -- "$url"
 	else
 		colEcho $redB "ERROR: aria2c, wget or curl is required to download $name"
 		return 1
@@ -1110,7 +1130,8 @@ function downloadMedicatHttp() {
 # Download MediCat via BitTorrent (aria2c).
 function downloadMedicatTorrent() {
 	colEcho $cyanB "\nStarting MediCat download via BitTorrent..."
-	if ! fetchFile "$MedicatTorrentUrl" "." "medicat.torrent"; then
+	if ! fetchText "$MedicatTorrentUrl" > medicat.torrent || [[ ! -s medicat.torrent ]]; then
+		rm -f medicat.torrent
 		colEcho $redB "ERROR: Failed to download torrent file from:$whiteB $MedicatTorrentUrl"
 		return 1
 	fi
@@ -1470,6 +1491,68 @@ function selectDisk() {
 		colEcho $redB "ERROR: $drive is $(humanBytes "$driveBytes"); MediCat needs at least $(humanBytes "$MedicatUsbMinBytes")."
 		exit $ExitError
 	fi
+	driveFingerprint=$(diskFingerprint "$drive")
+}
+
+function isBlockDevice() {
+	[[ -b "$1" ]]
+}
+
+# What the kernel reports about disk $1 (size, serial, WWN, model, partition-table id), so a stick
+# that was swapped after it was chosen is noticed before the wipe. /dev/sdX names are reused.
+function diskFingerprint() {
+	lsblk -ndbP -o SIZE,SERIAL,WWN,VENDOR,MODEL,PTUUID "$1" 2>/dev/null | head -n1
+}
+
+# True when $1 (a path) lives on a filesystem backed by disk $2 (stacked devices included).
+function pathIsOnDisk() {
+	local path="$1"
+	local disk="$2"
+	local src name
+	src=$(findmnt -n -o SOURCE -T "$path" 2>/dev/null | head -n1)
+	src="${src%%\[*}"
+	isBlockDevice "$src" || return 1
+	while IFS= read -r name; do
+		[[ "/dev/$name" == "$disk" ]] && return 0
+	done < <(lsblk -snro NAME "$src" 2>/dev/null)
+	return 1
+}
+
+# The archive, the work directory and the current directory must not sit on the disk about to be wiped.
+function refuseSourcesOnTarget() {
+	local path
+	for path in "$location" "$WorkDir" "$PWD"; do
+		[[ -n "$path" ]] || continue
+		if pathIsOnDisk "$path" "$drive"; then
+			colEcho $redB "ERROR: $path is stored on $drive, which is about to be erased."
+			colEcho $yellowB "Move the MediCat archive and the work directory to another disk, then re-run."
+			exit $ExitBadArgs
+		fi
+	done
+}
+
+# Disk $1 or one of its partitions is a RAID, LVM or ZFS member: wiping it can destroy a pool.
+function diskIsPoolMember() {
+	lsblk -nro FSTYPE "$1" 2>/dev/null | grep -qE '^(zfs_member|LVM2_member|linux_raid_member)$'
+}
+
+# Demand the word CONFIRM (or --allow-fixed) before wiping a disk that is not a plain USB stick.
+function requireTypedConfirm() {
+	local confirmWipe=""
+	if $AllowFixed; then
+		colEcho $yellowB "--allow-fixed given; continuing."
+		return 0
+	fi
+	if $AssumeYes; then
+		colEcho $redB "Refusing to wipe this disk unattended. Add --allow-fixed if you really mean it."
+		exit $ExitCancelled
+	fi
+	colEcho $redB "To continue, type CONFIRM in all caps (anything else cancels).\n"
+	ReadPrompt "Type CONFIRM to wipe $drive: " confirmWipe
+	if [[ "$confirmWipe" != "CONFIRM" ]]; then
+		colEcho $yellowB "Confirmation text did not match. Installation Cancelled."
+		exit $ExitCancelled
+	fi
 }
 
 # Refuse a disk (or anything stacked on it) that holds the running system, even over USB or with --allow-fixed.
@@ -1488,7 +1571,8 @@ function refuseSystemDisk() {
 
 # Warn when the chosen disk is not USB (internal HDD/SSD/NVMe wipe risk).
 function confirmDiskChoice() {
-	local driveTran driveSize driveModel confirmWipe
+	local driveTran driveSize driveModel
+	refuseSourcesOnTarget
 	driveTran=$(lsblk -ndo TRAN "$drive" 2>/dev/null | head -n1 | tr '[:upper:]' '[:lower:]')
 	driveSize=$(lsblk -ndo SIZE "$drive" 2>/dev/null | head -n1)
 	driveModel=$(lsblk -ndo MODEL "$drive" 2>/dev/null | head -n1)
@@ -1502,22 +1586,22 @@ function confirmDiskChoice() {
 		colEcho $redB " Installing here will ERASE this disk (internal HDD/SSD/NVMe)."
 		colEcho $redB " MediCat is meant for a removable USB stick — double-check the device name."
 		colEcho $redB "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
-		if $AllowFixed; then
-			colEcho $yellowB "--allow-fixed given; continuing with a non-USB disk."
-		elif $AssumeYes; then
-			colEcho $redB "Refusing to wipe a non-USB disk unattended. Add --allow-fixed if you really mean it."
-			exit $ExitCancelled
-		else
-			colEcho $redB "To continue, type CONFIRM in all caps (anything else cancels).\n"
-			confirmWipe=""
-			ReadPrompt "Type CONFIRM to wipe $drive: " confirmWipe
-			if [[ "$confirmWipe" != "CONFIRM" ]]; then
-				colEcho $yellowB "Confirmation text did not match. Installation Cancelled."
-				exit $ExitCancelled
-			fi
-		fi
+		requireTypedConfirm
 	fi
 
+	local driveBytes
+	driveBytes=$(lsblk -ndbo SIZE "$drive" 2>/dev/null | head -n1)
+	if [[ "$driveBytes" =~ ^[0-9]+$ ]] && (( driveBytes > 1000000000000 )); then
+		colEcho $redB "\n WARNING: $drive is $(humanBytes "$driveBytes"), far larger than a MediCat stick; it may hold your data."
+		requireTypedConfirm
+	fi
+	if diskIsPoolMember "$drive"; then
+		colEcho $redB "\n WARNING: $drive (or a partition on it) is a RAID, LVM or ZFS member."
+		requireTypedConfirm
+	fi
+
+	colEcho $cyanB "\nCurrent contents of $drive:"
+	lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINTS "$drive" 2>/dev/null || lsblk -o NAME,SIZE,FSTYPE,LABEL,MOUNTPOINT "$drive" 2>/dev/null || true
 	colEcho $yellowB "\nThis will ERASE everything on $drive (${driveModel:-unknown model}, ${driveSize:-unknown size})."
 	if confirm "You want to install Ventoy and Medicat to $drive / $drive2? (Y/N) "; then
 		colEcho $cyanB "Installation confirmed and will commence in 5 seconds..."
@@ -1531,6 +1615,10 @@ function confirmDiskChoice() {
 # Run Ventoy2Disk on $drive. Ventoy asks its own two y/n questions; we answer them
 # because the wipe was already confirmed above.
 function installVentoy() {
+	if ! isBlockDevice "$drive" || [[ "$(diskFingerprint "$drive")" != "$driveFingerprint" ]]; then
+		colEcho $redB "ERROR: $drive is not the disk that was chosen (it changed or was replugged). Nothing was erased."
+		exit $ExitError
+	fi
 	refuseSystemDisk
 	local -a ventoyArgs=(-I)
 	if $UseGpt; then
@@ -1942,7 +2030,12 @@ function detachTarget() {
 		if confirm "Would you like to unmount $MedicatMount? (Y/N) "; then
 			colEcho $cyanB "Unmounting $MedicatMount..."
 			sync
-			$sudo umount "$MedicatMount" && colEcho $cyanB "Unmounted."
+			if $sudo umount "$MedicatMount"; then
+				MountedByUs=false
+				colEcho $cyanB "Unmounted."
+			else
+				colEcho $yellowB "WARNING: Could not unmount $MedicatMount (still in use?). Unmount it before removing the stick."
+			fi
 		else
 			colEcho $cyanB "$MedicatMount will not be unmounted."
 		fi
@@ -2168,30 +2261,53 @@ function printSummary() {
 	fi
 }
 
+# Ctrl+C, kill or a closed terminal: sync and unmount our mountpoint so the stick is not left half-written and mounted.
+function onInterrupt() {
+	trap - INT TERM HUP
+	printf '\nInterrupted (%s).\n' "$1" >&2
+	logLine "interrupted by $1"
+	cd "$WorkDir" 2>/dev/null || true
+	if [[ "$MountedByUs" == "true" && -n "$MedicatMount" ]] && mountpoint -q "$MedicatMount" 2>/dev/null; then
+		sync
+		$sudo umount "$MedicatMount" 2>/dev/null || printf 'Could not unmount %s; unmount it before removing the stick.\n' "$MedicatMount" >&2
+	fi
+	exit $ExitCancelled
+}
+
 # Main
 
-parseArgs "$@"
-cd "$WorkDir" || exit $ExitError
-logLine "=== Medicat_Installer.sh $ScriptVersion start: mode=$Mode args: $*"
+function main() {
+	parseArgs "$@"
+	cd "$WorkDir" || exit $ExitError
+	trap 'onInterrupt INT' INT
+	trap 'onInterrupt TERM' TERM
+	trap 'onInterrupt HUP' HUP
+	logLine "=== Medicat_Installer.sh $ScriptVersion start: mode=$Mode args: $*"
 
-if [[ "$Mode" == "interactive" && -t 1 ]]; then
-	command clear 2>/dev/null || true
+	if [[ "$Mode" == "interactive" && -t 1 ]]; then
+		command clear 2>/dev/null || true
+	fi
+	colEcho "$yellowB" "WELCOME TO THE MEDICAT INSTALLER.\n"
+	colEcho "$cyanB" "Script version:$whiteB $ScriptVersion$cyanB  MediCat:$whiteB $MedicatVersion$cyanB  Extras catalog:$whiteB $ExtrasCatalogVersion"
+
+	CheckNotElevated
+
+	if [[ "$Mode" == "interactive" || "$Mode" == "install" ]]; then
+		colEcho $cyanB "This Installer will install Ventoy and Medicat.\n"
+		colEcho $yellowB "THIS IS IN BETA. PLEASE CONTACT MATT IN THE DISCORD FOR ALL ISSUES.\n"
+		colEcho $cyanB "Script by SkeletonMan, Manganar, id3v1669 and 26zl.\n"
+	fi
+
+	setDistroVars
+
+	case "$Mode" in
+		interactive|install) runInstall ;;
+		verify) runVerify ;;
+		extras) runExtras ;;
+	esac
+}
+
+# Sourcing the script (the tests do) only defines the functions.
+if ! (return 0 2>/dev/null); then
+	main "$@"
 fi
-colEcho "$yellowB" "WELCOME TO THE MEDICAT INSTALLER.\n"
-colEcho "$cyanB" "Script version:$whiteB $ScriptVersion$cyanB  MediCat:$whiteB $MedicatVersion$cyanB  Extras catalog:$whiteB $ExtrasCatalogVersion"
-
-CheckNotElevated
-
-if [[ "$Mode" == "interactive" || "$Mode" == "install" ]]; then
-	colEcho $cyanB "This Installer will install Ventoy and Medicat.\n"
-	colEcho $yellowB "THIS IS IN BETA. PLEASE CONTACT MATT IN THE DISCORD FOR ALL ISSUES.\n"
-	colEcho $cyanB "Script by SkeletonMan, Manganar, id3v1669 and 26zl.\n"
-fi
-
-setDistroVars
-
-case "$Mode" in
-	interactive|install) runInstall ;;
-	verify) runVerify ;;
-	extras) runExtras ;;
-esac

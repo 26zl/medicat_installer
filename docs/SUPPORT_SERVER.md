@@ -19,7 +19,7 @@ Tier A has **no log files**. Tier B may contain **paths and usernames inside log
 
 ## Tier A — Session report (`POST /v1/sessions`)
 
-Automatic JSON at session end. Fire-and-forget; server responds `204 No Content`.
+Automatic JSON when the app opens (`launch`) and when an install or verify ends, only after the user agreed. Fire-and-forget; server responds `204 No Content`.
 
 ### Required fields
 
@@ -46,13 +46,13 @@ Automatic JSON at session end. Fire-and-forget; server responds `204 No Content`
 |-------|------|---------|
 | `windows_build` | int | `26100` |
 
-Additional keys in the JSON body are kept in the stored payload but are not required by the server today. Planned client fields (see [`SUPPORT_UPLOAD.md`](SUPPORT_UPLOAD.md)) include `medicat_usb_version`, `release_tag`, `duration_ms`, `locale`, `elevated`, and an `options` object — the server accepts and stores the full JSON as-is.
+Additional keys in the JSON body are kept in the stored payload but are not required by the server today. Client fields (see [`SUPPORT_UPLOAD.md`](SUPPORT_UPLOAD.md)) include `medicat_usb_version`, `release_tag`, `duration_ms`, `locale`, `elevated`, and an `options` object — the server accepts and stores the full JSON as-is.
 
 ### Not included in Tier A (by design)
 
 - Usernames, computer names
 - Drive letters or USB paths
-- Failure message text
+- Failure message text beyond a short, path-redacted `error.title` and `error.detail` on a failed run
 - Log file contents
 - IP address (client does not send IP)
 
@@ -89,6 +89,7 @@ Basename allowlist (plus any file ending in `.log`, `.txt`, or `.json`):
 | `extract.log` | After full extract |
 | `reextract.log` | After selective re-extract |
 | `aria.log` | After aria2 HTTP or torrent download |
+| `ventoy.log`, `cli_log.txt` | Ventoy2Disk output |
 | `check.log` | After verify |
 | `failed_files.txt` | Verify failures |
 | `support_manifest.json` | Generated at upload time |

@@ -24,6 +24,7 @@ struct MediCatReleaseInfo {
     const wchar_t* magnetUrl = nullptr;
     const wchar_t* googleDriveUrl = nullptr;
     const wchar_t* megaUrl = nullptr;
+    const char* sha256 = nullptr;              // 64 hex digits, checked after the MD5 when set
 };
 
 // Known MediCat USB releases selectable in Advanced options. Defined in downloads.cpp from the

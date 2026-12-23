@@ -777,26 +777,6 @@ void AppendManifestCandidates(const std::wstring& directory, std::vector<std::ws
     candidates.push_back(JoinPath(directory, L"hasher\\drivefiles.md5"));
 }
 
-bool TryParentDirectory(std::wstring& directory) {
-    if (directory.empty()) {
-        return false;
-    }
-
-    wchar_t buffer[MAX_PATH]{};
-    wcsncpy_s(buffer, directory.c_str(), _TRUNCATE);
-    if (!PathRemoveFileSpecW(buffer) || buffer[0] == L'\0') {
-        return false;
-    }
-
-    const std::wstring parent(buffer);
-    if (parent == directory) {
-        return false;
-    }
-
-    directory = parent;
-    return true;
-}
-
 }  // namespace
 
 namespace {
@@ -939,6 +919,125 @@ bool ComputeFileSha512(const std::wstring& path, std::string& outHex, std::wstri
     return ComputeFileHashHex(path, PROV_RSA_AES, CALG_SHA_512, 64, outHex, error, outBytesRead, onProgress);
 }
 
+bool ComputeFileMd5AndSha256(const std::wstring& path, std::string& outMd5Hex, std::string& outSha256Hex,
+                             std::wstring& error, uint64_t* outBytesRead, const FileHashProgressFn& onProgress) {
+    HCRYPTPROV md5Provider = 0;
+    HCRYPTPROV shaProvider = 0;
+    HCRYPTHASH md5Hash = 0;
+    HCRYPTHASH shaHash = 0;
+    HANDLE file = INVALID_HANDLE_VALUE;
+    const auto cleanup = [&]() {
+        if (file != INVALID_HANDLE_VALUE) {
+            CloseHandle(file);
+        }
+        if (md5Hash) {
+            CryptDestroyHash(md5Hash);
+        }
+        if (shaHash) {
+            CryptDestroyHash(shaHash);
+        }
+        if (md5Provider) {
+            CryptReleaseContext(md5Provider, 0);
+        }
+        if (shaProvider) {
+            CryptReleaseContext(shaProvider, 0);
+        }
+    };
+
+    if (!CryptAcquireContextW(&md5Provider, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT) ||
+        !CryptAcquireContextW(&shaProvider, nullptr, nullptr, PROV_RSA_AES, CRYPT_VERIFYCONTEXT)) {
+        error = L"CryptAcquireContext failed";
+        cleanup();
+        return false;
+    }
+    if (!CryptCreateHash(md5Provider, CALG_MD5, 0, 0, &md5Hash) ||
+        !CryptCreateHash(shaProvider, CALG_SHA_256, 0, 0, &shaHash)) {
+        error = L"CryptCreateHash failed";
+        cleanup();
+        return false;
+    }
+
+    file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                       FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        error = L"Could not open file for hashing";
+        cleanup();
+        return false;
+    }
+
+    LARGE_INTEGER fileSize{};
+    if (!GetFileSizeEx(file, &fileSize) || fileSize.QuadPart < 0) {
+        error = L"Could not determine file size";
+        cleanup();
+        return false;
+    }
+
+    const uint64_t totalBytes = static_cast<uint64_t>(fileSize.QuadPart);
+    if (onProgress) {
+        onProgress(0, totalBytes);
+    }
+
+    std::vector<BYTE> buffer(static_cast<size_t>(1) << 20);
+    uint64_t totalRead = 0;
+    DWORD read = 0;
+    while (true) {
+        if (!ReadFile(file, buffer.data(), static_cast<DWORD>(buffer.size()), &read, nullptr)) {
+            const DWORD readError = GetLastError();
+            if (readError != ERROR_HANDLE_EOF && readError != ERROR_SUCCESS) {
+                error = L"ReadFile failed while hashing";
+                cleanup();
+                return false;
+            }
+            break;
+        }
+        if (read == 0) {
+            break;
+        }
+        if (!CryptHashData(md5Hash, buffer.data(), read, 0) || !CryptHashData(shaHash, buffer.data(), read, 0)) {
+            error = L"CryptHashData failed";
+            cleanup();
+            return false;
+        }
+        totalRead += read;
+        if (onProgress) {
+            onProgress(totalRead, totalBytes);
+        }
+    }
+
+    if (totalRead != totalBytes) {
+        error = L"Incomplete file read while hashing (" + std::to_wstring(totalRead) + L" of " +
+                std::to_wstring(fileSize.QuadPart) + L" bytes)";
+        cleanup();
+        return false;
+    }
+
+    static constexpr char kHex[] = "0123456789abcdef";
+    const auto digestHex = [&](const HCRYPTHASH hash, const DWORD bytes, std::string& out) {
+        std::vector<BYTE> digest(bytes);
+        DWORD length = bytes;
+        if (!CryptGetHashParam(hash, HP_HASHVAL, digest.data(), &length, 0) || length != bytes) {
+            return false;
+        }
+        out.resize(static_cast<size_t>(bytes) * 2);
+        for (DWORD i = 0; i < bytes; ++i) {
+            out[i * 2] = kHex[(digest[i] >> 4) & 0x0f];
+            out[i * 2 + 1] = kHex[digest[i] & 0x0f];
+        }
+        return true;
+    };
+    if (!digestHex(md5Hash, 16, outMd5Hex) || !digestHex(shaHash, 32, outSha256Hex)) {
+        error = L"CryptGetHashParam failed";
+        cleanup();
+        return false;
+    }
+
+    if (outBytesRead) {
+        *outBytesRead = totalRead;
+    }
+    cleanup();
+    return true;
+}
+
 bool EnsureMedicatMd5Manifest(const std::wstring& installerRoot, const std::wstring& tempDir,
                               std::wstring& manifestPath, std::wstring& error) {
     std::vector<std::wstring> candidates;
@@ -950,13 +1049,9 @@ bool EnsureMedicatMd5Manifest(const std::wstring& installerRoot, const std::wstr
 
     AppendManifestCandidates(tempDir, candidates);
 
-    std::wstring walk = installerRoot;
-    for (int depth = 0; depth < 8; ++depth) {
-        AppendManifestCandidates(walk, candidates);
-        if (!TryParentDirectory(walk)) {
-            break;
-        }
-    }
+    // Only the installer's own folder: a manifest found in a parent folder (Downloads, a drive root) is
+    // not something the user placed next to the installer, and a planted one would make bad files verify.
+    AppendManifestCandidates(installerRoot, candidates);
 
     for (const auto& candidate : candidates) {
         if (!FileExists(candidate)) {

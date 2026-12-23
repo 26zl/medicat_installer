@@ -125,11 +125,7 @@ std::optional<bool> ReadPreferencesSessionReports() {
         return std::nullopt;
     }
     const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (content.find("\"session_reports_enabled\"") == std::string::npos) {
-        return std::nullopt;
-    }
-    return content.find("\"session_reports_enabled\": false") == std::string::npos &&
-           content.find("\"session_reports_enabled\":false") == std::string::npos;
+    return ParseJsonBoolPreference(content, "session_reports_enabled");
 }
 
 std::optional<bool> g_sessionReportsOverride;
@@ -140,16 +136,12 @@ bool ReadPreferencesFailureLogAutoUploadEnabled() {
         return true;
     }
 
-    std::ifstream in(WideToUtf8(path), std::ios::binary);
+    std::ifstream in(path.c_str(), std::ios::binary);
     if (!in) {
         return true;
     }
     const std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (content.find("\"failure_log_auto_upload_enabled\"") == std::string::npos) {
-        return true;
-    }
-    return content.find("\"failure_log_auto_upload_enabled\": false") == std::string::npos &&
-           content.find("\"failure_log_auto_upload_enabled\":false") == std::string::npos;
+    return ParseJsonBoolPreference(content, "failure_log_auto_upload_enabled").value_or(true);
 }
 
 int RunHiddenZipCommand(const std::wstring& commandLine, const std::wstring& workingDir) {
@@ -233,6 +225,33 @@ bool EnsureParentDirectory(const std::wstring& filePath) {
     return !ec;
 }
 
+// Logs hold the profile path, the user name and the computer name; none of them should leave the machine.
+// Returns false when the copy could not be cleaned, and it must then not be uploaded.
+bool RedactStagedFile(const std::wstring& path) {
+    std::ifstream in(path.c_str(), std::ios::binary);
+    if (!in) {
+        return false;
+    }
+    std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+
+    wchar_t userName[256]{};
+    DWORD userLen = 256;
+    wchar_t computerName[MAX_COMPUTERNAME_LENGTH + 1]{};
+    DWORD computerLen = MAX_COMPUTERNAME_LENGTH + 1;
+    wchar_t profile[MAX_PATH]{};
+    const bool haveUser = GetUserNameW(userName, &userLen) != FALSE;
+    const bool haveComputer = GetComputerNameW(computerName, &computerLen) != FALSE;
+    const DWORD profileLen = GetEnvironmentVariableW(L"USERPROFILE", profile, MAX_PATH);
+
+    content = RedactSupportLogText(std::move(content), profileLen > 0 && profileLen < MAX_PATH ? WideToUtf8(profile) : "",
+                                   haveComputer ? WideToUtf8(computerName) : "", haveUser ? WideToUtf8(userName) : "");
+    std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
+    out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.close();
+    return out.good();
+}
+
 bool StageSupportLogFiles(const std::wstring& installerRoot, const std::vector<std::wstring>& logFiles,
                           const std::wstring& stagingDir, std::vector<std::wstring>& stagedFiles) {
     CreateDirectoryW(stagingDir.c_str(), nullptr);
@@ -253,12 +272,16 @@ bool StageSupportLogFiles(const std::wstring& installerRoot, const std::vector<s
             }
         }
 
-        // Zip entries stay flat basenames for allowlisted logs; keep Ventoy2Disk\ for CLI artifacts.
+        // Zip entries stay flat basenames for allowlisted logs; Ventoy2Disk\ entries only exist for logs of earlier versions.
         const std::wstring destinationPath = JoinPath(stagingDir, name);
         if (!EnsureParentDirectory(destinationPath)) {
             continue;
         }
         if (!CopyFileShared(sourcePath, destinationPath)) {
+            continue;
+        }
+        if (!RedactStagedFile(destinationPath)) {
+            DeleteFileW(destinationPath.c_str());
             continue;
         }
         stagedFiles.push_back(name);
@@ -455,7 +478,7 @@ void PostSessionReportOnce(const SessionReportRequest& request, const SessionRep
     }
 
     if (status == 401) {
-        LogTelemetry(logLine, L"Session report rejected — ingest token unauthorized (HTTP 401)", true);
+        LogTelemetry(logLine, L"Session report rejected — request signature rejected (HTTP 401)", true);
         return;
     }
 
@@ -505,7 +528,8 @@ std::vector<std::wstring> CollectSupportLogFiles(const std::wstring& installerRo
         tryAddLogBasename(*name);
     }
     for (const wchar_t* const* name = kVentoyCliFiles; *name != nullptr; ++name) {
-        // Prefer flat logs\cli_log.txt; fall back to Ventoy2Disk\ for older layouts / mid-run.
+        // Prefer flat logs\cli_log.txt (copied there after every Ventoy run); Ventoy2Disk\ beside the exe is only a
+        // leftover of earlier versions.
         bool already = false;
         for (const std::wstring& existing : files) {
             if (existing == *name) {
@@ -628,7 +652,7 @@ void UploadFailureLogsOnce(const FailureLogUploadRequest& request, const Session
         finish(false, L"");
         return;
     }
-    if (!ReadPreferencesFailureLogAutoUploadEnabled()) {
+    if (!FailureLogAutoUploadEnabled()) {
         finish(false, L"");
         return;
     }
@@ -888,6 +912,10 @@ void SendSessionReport(const SessionReportRequest& request, const bool waitForCo
 }
 
 bool FailureLogAutoUploadEnabled() {
+    // /no-telemetry stops every upload for this run, the failure-log bundle included.
+    if (g_sessionReportsOverride.has_value() && !*g_sessionReportsOverride) {
+        return false;
+    }
     return ReadPreferencesFailureLogAutoUploadEnabled();
 }
 
@@ -900,6 +928,70 @@ void SendFailureLogUpload(const FailureLogUploadRequest& request, SessionReportL
         },
         request, std::move(logLine), std::move(onComplete));
     worker.detach();
+}
+
+
+namespace {
+
+std::string AsciiLower(std::string text) {
+    for (char& ch : text) {
+        if (ch >= 'A' && ch <= 'Z') {
+            ch = static_cast<char>(ch - 'A' + 'a');
+        }
+    }
+    return text;
+}
+
+std::string ReplaceAllNoCase(const std::string& text, const std::string& needle, const std::string& replacement) {
+    if (needle.size() < 3) {
+        return text;
+    }
+    const std::string lowerText = AsciiLower(text);
+    const std::string lowerNeedle = AsciiLower(needle);
+    std::string out;
+    size_t pos = 0;
+    for (;;) {
+        const size_t hit = lowerText.find(lowerNeedle, pos);
+        if (hit == std::string::npos) {
+            out.append(text, pos, std::string::npos);
+            return out;
+        }
+        out.append(text, pos, hit - pos);
+        out += replacement;
+        pos = hit + needle.size();
+    }
+}
+
+}  // namespace
+
+std::string RedactSupportLogText(std::string text, const std::string& profilePath, const std::string& computerName,
+                                 const std::string& userName) {
+    text = ReplaceAllNoCase(text, profilePath, "<profile>");
+    text = ReplaceAllNoCase(text, computerName, "<computer>");
+    text = ReplaceAllNoCase(text, userName, "<user>");
+    return text;
+}
+
+std::optional<bool> ParseJsonBoolPreference(const std::string& content, const std::string& key) {
+    const std::string quoted = "\"" + key + "\"";
+    const size_t pos = content.find(quoted);
+    if (pos == std::string::npos) {
+        return std::nullopt;
+    }
+    size_t i = pos + quoted.size();
+    const auto skipSpace = [&] {
+        while (i < content.size() && (content[i] == ' ' || content[i] == '\t' || content[i] == '\r' ||
+                                      content[i] == '\n')) {
+            ++i;
+        }
+    };
+    skipSpace();
+    if (i >= content.size() || content[i] != ':') {
+        return false;
+    }
+    ++i;
+    skipSpace();
+    return content.compare(i, 4, "true") == 0;
 }
 
 }  // namespace medicat

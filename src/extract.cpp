@@ -112,6 +112,11 @@ bool WriteUtf8ListFile(const std::wstring& path, const std::vector<std::wstring>
 
 class RawLogTee {
 public:
+    RawLogTee() = default;
+    RawLogTee(const RawLogTee&) = delete;
+    RawLogTee& operator=(const RawLogTee&) = delete;
+    ~RawLogTee() { Close(); }
+
     bool Open(const std::wstring& path, const std::wstring& commandLine) {
         file_ = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -441,6 +446,20 @@ void ApplyExtractMonitorFailure(ExtractResult& result, const ExtractMonitorState
     }
 }
 
+std::wstring BuildExtractCommandLine(const std::wstring& sevenZipExe, const std::wstring& archivePath,
+                                     const std::wstring& dest, const std::wstring& listPath) {
+    // -scc: console charset (progress lines are decoded as UTF-8); -scs: charset of the list file.
+    std::wstring cmd = L"\"" + sevenZipExe + L"\" x -bsp1 -bso1 -bse1 -bb1 -sccUTF-8 ";
+    if (!listPath.empty()) {
+        cmd += L"-scsUTF-8 ";
+    }
+    cmd += L"-o\"" + dest + L"\" \"" + archivePath + L"\" -aoa -y";
+    if (!listPath.empty()) {
+        cmd += L" @\"" + listPath + L"\"";
+    }
+    return cmd;
+}
+
 ExtractResult Extract7zArchive(
     const std::wstring& sevenZipExe,
     const std::wstring& archivePath,
@@ -458,8 +477,7 @@ ExtractResult Extract7zArchive(
     }
     CreateDirectoryW(dest.c_str(), nullptr);
 
-    std::wstring cmd = L"\"" + sevenZipExe + L"\" x -bsp1 -bso1 -bse1 -bb1 -o\"" + dest + L"\" \"" +
-                       archivePath + L"\" -aoa -y";
+    const std::wstring cmd = BuildExtractCommandLine(sevenZipExe, archivePath, dest);
 
     RawLogTee logTee;
     const bool logging = !logFilePath.empty() && logTee.Open(logFilePath, cmd);
@@ -689,8 +707,7 @@ ExtractResult Extract7zArchiveSelective(
         return result;
     }
 
-    std::wstring cmd = L"\"" + sevenZipExe + L"\" x -bsp1 -bso1 -bse1 -bb1 -o\"" + dest + L"\" \"" +
-                       archivePath + L"\" -aoa -y @\"" + listPath + L"\"";
+    const std::wstring cmd = BuildExtractCommandLine(sevenZipExe, archivePath, dest, listPath);
 
     // For selective re-extract we don't have accurate size/free-space baselines; rely on 7z percent parsing.
     const uint64_t totalUncompressedBytes = 0;

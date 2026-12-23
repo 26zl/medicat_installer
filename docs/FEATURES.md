@@ -39,7 +39,7 @@ Legend: ✅ done · 🟡 partial · ⬜ not started
 | Ventoy warning dialog | ✅ | `ventoy_warning.*` |
 | Wipe confirmation dialog | ✅ | `wipe_confirm.*` before install starts |
 | Drive letter remap after Ventoy | ✅ | Disk-number tracking; confirm after Ventoy + final check before extract |
-| Bundle or download Ventoy2Disk | ✅ | Download to `Ventoy2Disk\` beside exe |
+| Bundle or download Ventoy2Disk | ✅ | Download (or `offline\` zip) into the protected tool folder, `Ventoy2Disk\` there |
 | Advanced: pin Ventoy version | ✅ | Optional version combo under Advanced options |
 | GPT / Secure Boot options | ✅ | Advanced: GPT checkbox + Secure Boot (`/GPT` / `/NOSB`) |
 
@@ -50,12 +50,12 @@ Legend: ✅ done · 🟡 partial · ⬜ not started
 | Feature | Status | Notes |
 |---------|--------|-------|
 | **Check USB Files** button | ✅ | Standalone MD5 verify on selected drive |
-| Embedded `MedicatFiles.md5` | ✅ | Bundled in exe, extracted to temp at runtime |
+| Embedded `MedicatFiles.md5` | ✅ | Bundled in exe, extracted at runtime to the protected tool folder |
 | Verify files via MD5/hash | ✅ | Runs automatically after install extract |
 | Show pass/fail summary | ✅ | Log + `failed_files.txt` on failure |
 | Re-extract failed files (selective) | ✅ | `Extract7zArchiveSelective` via `7za @list`; `reextract.log` |
 | **Re-extract** main button | ✅ | Reads `failed_files.txt`, selective extract + re-verify; enabled when list + MediCat + archive present |
-| **Update** main button | ⬜ | Visible placeholder; always disabled for now |
+| **Update** main button | ✅ | Applies a `MediCat.USB.*.update.7z` pack after a confirmation; packs are not signed or authenticated |
 | Re-extract prompt window | ✅ | Dedicated window with failed-file list + **Re-extract** button |
 | Re-verify after re-extract | ✅ | Normal success message if all pass |
 | Still-failed hint (AV/firewall) | ✅ | `messages.verify_still_failed_after_reextract` |

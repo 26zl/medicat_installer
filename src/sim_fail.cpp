@@ -154,6 +154,11 @@ const wchar_t* DebugSafetyFlagLabel(const int flagId) {
 }
 
 bool ToggleDebugSafetyFlag(const int flagId) {
+#ifdef NDEBUG
+    // Release builds never skip a check or a confirmation, whatever the debug menu asks for.
+    (void)flagId;
+    return false;
+#else
     DebugSafetyFlags& flags = DebugSafety();
     switch (static_cast<DebugSafetyMenuId>(flagId)) {
         case DebugSafetyMenuId::SkipArchiveValidation:
@@ -168,6 +173,7 @@ bool ToggleDebugSafetyFlag(const int flagId) {
         default:
             return false;
     }
+#endif
 }
 
 }  // namespace medicat

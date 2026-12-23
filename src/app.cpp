@@ -204,9 +204,7 @@ bool App::ValidateHeadlessDrive(const CliOptions& cli, std::wstring& errorMessag
     }
 
     if (IsProtectedDrive(cli.drive)) {
-        errorMessage = L"Drive " + cli.drive +
-                       L" cannot be used: C:, the drive Windows runs from and the drive the installer was started "
-                       L"from are never targets";
+        errorMessage = i18n::Tr(L"messages.drive_protected", cli.drive);
         return false;
     }
 
@@ -459,6 +457,7 @@ int App::RunHeadlessInstall(const CliOptions& cli) {
         return 1;
     }
 
+    chosenDriveFingerprint_ = DriveFingerprint(cli.drive);
     installing_ = true;
     currentOperation_ = L"install";
     log_->Info(L"Headless install started on " + cli.drive);
@@ -1124,6 +1123,14 @@ bool App::TryReExtractFailedFiles(const std::wstring& drive, const std::wstring&
     LogMediCatArchiveDebug(archive);
     std::wstring archiveMessage;
     std::wstring archiveTitle;
+    ArchiveLock archiveLock;
+    if (!archiveLock.Acquire(NormalizeMediCatArchivePath(archive), archiveMessage)) {
+        log_->Error(archiveMessage);
+        if (errorDetail) {
+            *errorDetail = archiveMessage;
+        }
+        return false;
+    }
     if (!IsMediCatArchiveReadyForInstall(
             archive, ResolveMediCatRelease(CurrentReleaseVersion()), archiveMessage, archiveTitle,
             [this](const std::wstring& status) { PostStatusBar(status); },
@@ -1636,6 +1643,17 @@ void App::OnInstall() {
         return;
     }
 
+    if (IsProtectedDrive(drive)) {
+        gui_.ShowMessageDialog(i18n::Tr(L"messages.drive_protected", drive),
+                               i18n::Tr(L"titles.drive_protected"), MessageDialogKind::Warning);
+        installing_ = false;
+        return;
+    }
+    chosenDriveFingerprint_ = DriveFingerprint(drive);
+    if (chosenDriveFingerprint_.empty()) {
+        log_->Info(L"Disk identity of " + drive + L" could not be read; the swapped-disk check is off for this run");
+    }
+
     const std::wstring releaseVersion = gui_.SelectedReleaseVersion();
     const std::wstring archive = ResolveArchivePath(L"", releaseVersion);
     LogMediCatArchiveDebug(archive);
@@ -1714,6 +1732,13 @@ void App::RunPreInstallThread(std::wstring drive, const bool format, const bool 
         const MediCatReleaseInfo& release = ResolveMediCatRelease(releaseVersion);
         std::wstring archiveMessage;
         std::wstring archiveTitle;
+        // Held until the install ends, so the hashed file is the one 7-Zip extracts.
+        const std::wstring checkedArchive = NormalizeMediCatArchivePath(archive);
+        ArchiveLock archiveLock;
+        if (!archiveLock.Acquire(checkedArchive, archiveMessage)) {
+            PostArchiveCheckFailed(archiveMessage, i18n::Tr(L"titles.archive_not_found"));
+            return;
+        }
         if (!IsMediCatArchiveReadyForInstall(
                 archive, release, archiveMessage, archiveTitle,
                 [this](const std::wstring& status) { PostStatusBar(status); },
@@ -1745,8 +1770,9 @@ void App::RunPreInstallThread(std::wstring drive, const bool format, const bool 
 
         PostSetBusyMode(BusyProgressMode::FileLog);
         MarkOperationStart();
+        // The file that was locked and hashed is the one that gets extracted, not a fresh lookup.
         RunInstallThread(std::move(drive), format, runVentoy, std::move(pinVersion), ventoyInstall,
-                         std::move(packBrowse));
+                         std::move(packBrowse), checkedArchive);
     } catch (...) {
         log_->Error(L"Pre-install thread crashed with an unexpected exception");
         PostDone(false, i18n::Tr(L"messages.installation_error", L"unexpected error"),
@@ -1755,9 +1781,8 @@ void App::RunPreInstallThread(std::wstring drive, const bool format, const bool 
 }
 
 void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std::wstring pinVersion,
-                            VentoyInstallOptions ventoyInstall, std::wstring packBrowse) {
+                            VentoyInstallOptions ventoyInstall, std::wstring packBrowse, std::wstring archive) {
     const std::wstring root = root_;
-    const std::wstring archive = ResolveArchivePath(cliOptions_.has_value() ? cliOptions_->archivePath : L"");
     const std::wstring sevenZip = sevenZa_;
     const bool autoYes = ShouldAutoConfirm();
     const bool quiet = IsQuiet();
@@ -1768,16 +1793,6 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
     };
 
     LogMediCatArchiveDebug(archive);
-    // std::wstring archiveMessage;
-    // std::wstring archiveTitle;
-    // if (!IsMediCatArchiveReadyForInstall(
-    //         archive, archiveMessage, archiveTitle,
-    //         [this](const std::wstring& status) { PostStatusBar(status); },
-    //         [this](const std::wstring& msg) { log_->Info(msg); })) {
-    //     fail(archiveMessage, archiveTitle);
-    //     return;
-    // }
-
     auto cancel = [&] {
         log_->Info(i18n::Tr(L"log.user_cancelled"));
         PostDone(false, L"");
@@ -1834,6 +1849,21 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
     DriveIdentity driveIdentity;
     if (IsCancelRequested()) {
         cancel();
+        return;
+    }
+    if (IsProtectedDrive(drive)) {
+        fail(i18n::Tr(L"messages.drive_protected", drive), i18n::Tr(L"titles.drive_protected"));
+        return;
+    }
+    // The archive check and the confirmation can take minutes; the letter may belong to another disk by now.
+    const auto driveSwapped = [&]() -> bool {
+        if (chosenDriveFingerprint_.empty() || DriveFingerprint(drive) == chosenDriveFingerprint_) {
+            return false;
+        }
+        fail(i18n::Tr(L"messages.drive_changed", drive), i18n::Tr(L"titles.drive_changed"));
+        return true;
+    };
+    if (driveSwapped()) {
         return;
     }
     if (runVentoy) {
@@ -1911,6 +1941,9 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
                                            log_.get(), fail)) {
             return;
         }
+        if (driveSwapped()) {
+            return;
+        }
         ventoyInstall.logPath = ventoyLogPath;
         const VentoyResult ventoy = RunVentoyInstall(ventoyExe, drive, upgrade, ventoyInstall);
         if (!ventoy.success) {
@@ -1949,6 +1982,9 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
     }
 
     if (format) {
+        if (!runVentoy && driveSwapped()) {
+            return;
+        }
         PostProgress(0);
         log_->Info(L"Formatting " + drive);
         if (TriggerSimulatedInstallFailure(SimulatedFailure::FormatFailed, log_.get(), fail)) {
@@ -1966,6 +2002,10 @@ void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std:
                                   confirmDriveLetterChange)) {
             return;
         }
+    }
+
+    if (!runVentoy && !format && driveSwapped()) {
+        return;
     }
 
     std::wstring dest = drive;
