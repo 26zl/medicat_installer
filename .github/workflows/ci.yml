@@ -22,7 +22,8 @@ permissions:
 
 concurrency:
   group: medicat-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Runs on main finish: cancelling one would also cancel its publish-latest job between moving the tag and uploading.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint:
@@ -135,8 +136,8 @@ jobs:
           if-no-files-found: error
 
   # Rolling "latest" release: the tag is moved to HEAD and the assets replaced. A separate job so the
-  # build job needs no write access, and its own concurrency group so a newer push never cancels it
-  # between moving the tag and uploading the assets.
+  # build job needs no write access. Runs on main are never cancelled (workflow-level group), and the job's
+  # own group keeps two runs from moving the tag and uploading at the same time.
   publish-latest:
     name: Refresh the latest release
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
