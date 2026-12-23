@@ -112,6 +112,11 @@ bool WriteUtf8ListFile(const std::wstring& path, const std::vector<std::wstring>
 
 class RawLogTee {
 public:
+    RawLogTee() = default;
+    RawLogTee(const RawLogTee&) = delete;
+    RawLogTee& operator=(const RawLogTee&) = delete;
+    ~RawLogTee() { Close(); }
+
     bool Open(const std::wstring& path, const std::wstring& commandLine) {
         file_ = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                             FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -458,7 +463,7 @@ ExtractResult Extract7zArchive(
     }
     CreateDirectoryW(dest.c_str(), nullptr);
 
-    std::wstring cmd = L"\"" + sevenZipExe + L"\" x -bsp1 -bso1 -bse1 -bb1 -o\"" + dest + L"\" \"" +
+    std::wstring cmd = L"\"" + sevenZipExe + L"\" x -bsp1 -bso1 -bse1 -bb1 -sccUTF-8 -o\"" + dest + L"\" \"" +
                        archivePath + L"\" -aoa -y";
 
     RawLogTee logTee;
@@ -689,7 +694,7 @@ ExtractResult Extract7zArchiveSelective(
         return result;
     }
 
-    std::wstring cmd = L"\"" + sevenZipExe + L"\" x -bsp1 -bso1 -bse1 -bb1 -o\"" + dest + L"\" \"" +
+    std::wstring cmd = L"\"" + sevenZipExe + L"\" x -bsp1 -bso1 -bse1 -bb1 -sccUTF-8 -scsUTF-8 -o\"" + dest + L"\" \"" +
                        archivePath + L"\" -aoa -y @\"" + listPath + L"\"";
 
     // For selective re-extract we don't have accurate size/free-space baselines; rely on 7z percent parsing.

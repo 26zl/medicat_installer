@@ -511,6 +511,7 @@ LRESULT CALLBACK WrappedStaticProc(const HWND hwnd, const UINT msg, const WPARAM
     if (!state || !state->original) {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
+    const WNDPROC original = state->original;
 
     if (msg == WM_PAINT) {
         PAINTSTRUCT ps{};
@@ -544,7 +545,7 @@ LRESULT CALLBACK WrappedStaticProc(const HWND hwnd, const UINT msg, const WPARAM
         RemovePropW(hwnd, L"MedicatWrappedStatic");
         delete state;
     }
-    return CallWindowProcW(state->original, hwnd, msg, wp, lp);
+    return CallWindowProcW(original, hwnd, msg, wp, lp);
 }
 
 void SubclassWrappedStatic(const HWND hwnd, const bool muted) {
@@ -882,6 +883,19 @@ void PaintIconButtonBackground(const HDC hdc, const RECT& rc) {
     FillRect(hdc, &rc, theme::GetBrushes().window);
 }
 
+// Dotted focus rectangle for keyboard users; hidden until the keyboard is used, as for standard controls.
+void DrawFocusIndicator(const HWND hwnd, const HDC hdc) {
+    if (GetFocus() != hwnd || (SendMessageW(hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS) != 0) {
+        return;
+    }
+    RECT rc{};
+    GetClientRect(hwnd, &rc);
+    InflateRect(&rc, -3, -3);
+    SetTextColor(hdc, RGB(255, 255, 255));
+    SetBkColor(hdc, RGB(0, 0, 0));
+    DrawFocusRect(hdc, &rc);
+}
+
 void PaintGlowButtonClient(const HWND hwnd, const HDC hdc, const GlowButtonState* state) {
     RECT rc{};
     GetClientRect(hwnd, &rc);
@@ -932,6 +946,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
     if (!state) {
         return DefWindowProcW(hwnd, msg, wp, lp);
     }
+    const WNDPROC original = state->original;
 
     switch (msg) {
         case WM_MOUSEMOVE:
@@ -956,6 +971,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
             return 0;
         case WM_LBUTTONDOWN:
             if (IsWindowEnabled(hwnd) && !state->comingSoon) {
+                SetFocus(hwnd);
                 state->pressed = true;
                 SetCapture(hwnd);
                 if (!state->iconFullBleed) {
@@ -1007,8 +1023,23 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
                 return 0;
             }
             return 0;
+        case WM_GETDLGCODE: {
+            // Enter and Space must reach this control instead of being taken by IsDialogMessage.
+            const MSG* key = reinterpret_cast<const MSG*>(lp);
+            const LRESULT kind = (GetWindowLongPtrW(hwnd, GWL_STYLE) & BS_TYPEMASK) == BS_DEFPUSHBUTTON
+                                     ? DLGC_DEFPUSHBUTTON
+                                     : DLGC_UNDEFPUSHBUTTON;
+            if (key && key->message == WM_KEYDOWN && (key->wParam == VK_RETURN || key->wParam == VK_SPACE)) {
+                return DLGC_BUTTON | kind | DLGC_WANTMESSAGE;
+            }
+            return DLGC_BUTTON | kind;
+        }
         case WM_SETFOCUS:
         case WM_KILLFOCUS:
+            if (!state->iconFullBleed) {
+                InvalidateRect(hwnd, nullptr, FALSE);
+            }
+            return 0;
         case WM_CAPTURECHANGED:
             return 0;
         case WM_SETCURSOR:
@@ -1025,6 +1056,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
             }
             return 0;
         case WM_UPDATEUISTATE:
+            CallWindowProcW(original, hwnd, msg, wp, lp);
             if (!state->iconFullBleed) {
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
@@ -1040,6 +1072,9 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
             PAINTSTRUCT ps{};
             const HDC hdc = BeginPaint(hwnd, &ps);
             PaintGlowButtonClient(hwnd, hdc, state);
+            if (!state->iconFullBleed) {
+                DrawFocusIndicator(hwnd, hdc);
+            }
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -1053,7 +1088,7 @@ LRESULT CALLBACK GlowButtonProc(const HWND hwnd, const UINT msg, const WPARAM wp
             break;
     }
 
-    return CallWindowProcW(state->original, hwnd, msg, wp, lp);
+    return CallWindowProcW(original, hwnd, msg, wp, lp);
 }
 
 void SubclassGlowButton(HWND hwnd, const bool primary) {
@@ -1143,9 +1178,14 @@ LRESULT CALLBACK FlatCheckboxProc(const HWND hwnd, const UINT msg, const WPARAM 
         }
         case WM_LBUTTONDOWN:
             if (IsWindowEnabled(hwnd)) {
+                SetFocus(hwnd);
                 ToggleFlatCheckbox(hwnd);
             }
             return 0;
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS:
+            InvalidateRect(hwnd, nullptr, FALSE);
+            return CallWindowProcW(state->original, hwnd, msg, wp, lp);
         case WM_KEYUP:
             if (wp == VK_SPACE && IsWindowEnabled(hwnd)) {
                 ToggleFlatCheckbox(hwnd);
@@ -1156,6 +1196,7 @@ LRESULT CALLBACK FlatCheckboxProc(const HWND hwnd, const UINT msg, const WPARAM 
             InvalidateRect(hwnd, nullptr, FALSE);
             return CallWindowProcW(state->original, hwnd, msg, wp, lp);
         case WM_UPDATEUISTATE:
+            CallWindowProcW(state->original, hwnd, msg, wp, lp);
             InvalidateRect(hwnd, nullptr, FALSE);
             return 0;
         case BM_SETSTATE:
@@ -1168,6 +1209,7 @@ LRESULT CALLBACK FlatCheckboxProc(const HWND hwnd, const UINT msg, const WPARAM 
             PAINTSTRUCT ps{};
             const HDC hdc = BeginPaint(hwnd, &ps);
             PaintFlatCheckboxControl(hwnd, hdc);
+            DrawFocusIndicator(hwnd, hdc);
             EndPaint(hwnd, &ps);
             return 0;
         }
@@ -1339,6 +1381,11 @@ int Gui::Run() {
     UpdateWindow(hwnd_);
     MSG msg{};
     while (GetMessageW(&msg, nullptr, 0, 0)) {
+        // Tab, Shift+Tab and the arrow keys move between controls of the window that owns the focus.
+        const HWND root = msg.hwnd ? GetAncestor(msg.hwnd, GA_ROOT) : nullptr;
+        if (root && IsDialogMessageW(root, &msg)) {
+            continue;
+        }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
@@ -1454,6 +1501,7 @@ void Gui::SetDownloadControlsEnabled(const bool enabled) {
 }
 
 void Gui::SetBusy(const bool busy, const BusyProgressMode progressMode) {
+    busy_ = busy;
     EnableWindow(installBtn_, !busy && !archiveMissing_);
     EnableWindow(driveCombo_, !busy);
     EnableWindow(languageCombo_, !busy);
@@ -2277,7 +2325,9 @@ void Gui::CopyActiveFileLogToClipboard() {
         if (ptr) {
             memcpy(ptr, text.c_str(), bytes);
             GlobalUnlock(mem);
-            SetClipboardData(CF_UNICODETEXT, mem);
+            if (!SetClipboardData(CF_UNICODETEXT, mem)) {
+                GlobalFree(mem);
+            }
         } else {
             GlobalFree(mem);
         }
@@ -2497,6 +2547,10 @@ LRESULT CALLBACK Gui::FileLogWndProc(const HWND hwnd, const UINT msg, const WPAR
             return 0;
         case WM_COMMAND: {
             const int id = LOWORD(wp);
+            if (id == IDCANCEL) {  // Esc, sent by IsDialogMessage
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                return 0;
+            }
             if (id == kFileLogTabExtractBtnId) {
                 self->SelectFileLogTab(FileLogTab::Extract);
                 return 0;
@@ -2744,6 +2798,10 @@ LRESULT CALLBACK Gui::CreditsWndProc(const HWND hwnd, const UINT msg, const WPAR
     switch (msg) {
         case WM_COMMAND: {
             const int id = LOWORD(wp);
+            if (id == IDCANCEL) {  // Esc, sent by IsDialogMessage
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                return 0;
+            }
             if (id == kCreditsSevenZipBtnId) {
                 OpenBrowserUrl(kSevenZipProjectUrl);
                 return 0;
@@ -2993,6 +3051,10 @@ LRESULT CALLBACK Gui::ReExtractWndProc(const HWND hwnd, const UINT msg, const WP
     switch (msg) {
         case WM_COMMAND: {
             const int id = LOWORD(wp);
+            if (id == IDCANCEL) {  // Esc, sent by IsDialogMessage
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                return 0;
+            }
             if (id == kReExtractBtnId) {
                 self->FinishReExtractPrompt(true);
                 return 0;
@@ -3357,6 +3419,10 @@ void Gui::ShowMessageDialog(const std::wstring& message, const std::wstring& tit
 }
 
 bool Gui::ShowConfirmDialog(const std::wstring& message, const std::wstring& title, const MessageDialogKind kind) {
+    if (messageDialogModalActive_) {
+        // A second question would replace the first one and its answer would be taken for the first's.
+        return false;
+    }
     OpenMessageDialogInternal(message, title, kind, MessageDialogFooter::YesNo, true);
     return RunMessageDialogModalLoop();
 }
@@ -3543,6 +3609,10 @@ LRESULT CALLBACK Gui::HelpGateWndProc(const HWND hwnd, const UINT msg, const WPA
     switch (msg) {
         case WM_COMMAND: {
             const int id = LOWORD(wp);
+            if (id == IDCANCEL) {  // Esc, sent by IsDialogMessage
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                return 0;
+            }
             if (id == kHelpGateDiscordBtnId) {
                 OpenBrowserUrl(kDiscordSupportUrl);
                 return 0;
@@ -3623,6 +3693,10 @@ LRESULT CALLBACK Gui::MessageDialogWndProc(const HWND hwnd, const UINT msg, cons
     switch (msg) {
         case WM_COMMAND: {
             const int id = LOWORD(wp);
+            if (id == IDCANCEL) {  // Esc, sent by IsDialogMessage
+                SendMessageW(hwnd, WM_CLOSE, 0, 0);
+                return 0;
+            }
             if (id == kMsgDialogCopyBtnId) {
                 if (self->CopyFailureDiagCodeToClipboard()) {
                     SetWindowTextW(self->messageDialogCopyBtn_,
@@ -3943,7 +4017,9 @@ void Gui::EnsureVentoyVersionsLoaded() {
         if (fetched.success && !versions.empty()) {
             payload = reinterpret_cast<LPARAM>(new std::vector<std::wstring>(std::move(versions)));
         }
-        PostMessageW(hwnd, WM_MEDICAT_VENTOY_VERSIONS, 0, payload);
+        if (!PostMessageW(hwnd, WM_MEDICAT_VENTOY_VERSIONS, 0, payload) && payload != 0) {
+            delete reinterpret_cast<std::vector<std::wstring>*>(payload);
+        }
     }).detach();
 }
 
@@ -3959,6 +4035,19 @@ void Gui::PopulateVentoyVersionCombo() {
         return;
     }
 
+    // Keep the version the user already picked when the list is refreshed from the network.
+    std::wstring previous;
+    const LRESULT previousIndex = SendMessageW(ventoyVersionCombo_, CB_GETCURSEL, 0, 0);
+    if (previousIndex != CB_ERR) {
+        wchar_t buffer[64]{};
+        if (SendMessageW(ventoyVersionCombo_, CB_GETLBTEXTLEN, static_cast<WPARAM>(previousIndex), 0) <
+            static_cast<LRESULT>(std::size(buffer))) {
+            SendMessageW(ventoyVersionCombo_, CB_GETLBTEXT, static_cast<WPARAM>(previousIndex),
+                         reinterpret_cast<LPARAM>(buffer));
+            previous = buffer;
+        }
+    }
+
     SendMessageW(ventoyVersionCombo_, CB_RESETCONTENT, 0, 0);
     for (const auto& version : ventoyVersions_) {
         const std::wstring display = L"v" + version;
@@ -3966,7 +4055,11 @@ void Gui::PopulateVentoyVersionCombo() {
     }
 
     if (!ventoyVersions_.empty()) {
-        SendMessageW(ventoyVersionCombo_, CB_SETCURSEL, 0, 0);
+        LRESULT restore = previous.empty() ? CB_ERR
+                                           : SendMessageW(ventoyVersionCombo_, CB_FINDSTRINGEXACT,
+                                                          static_cast<WPARAM>(-1),
+                                                          reinterpret_cast<LPARAM>(previous.c_str()));
+        SendMessageW(ventoyVersionCombo_, CB_SETCURSEL, restore == CB_ERR ? 0 : static_cast<WPARAM>(restore), 0);
     }
 }
 
@@ -4132,7 +4225,7 @@ void Gui::UpdateArchivePanel() {
         }
     }
 
-    const bool canDownload = missing;
+    const bool canDownload = missing && !busy_ && !downloadingArchive_;
     if (downloadMirror1Btn_ && IsWindow(downloadMirror1Btn_)) {
         EnableWindow(downloadMirror1Btn_, canDownload && HasReleaseUrl(release.mirror1Url));
     }
@@ -4289,7 +4382,7 @@ void Gui::LayoutMainContent() {
     if (installBtn_ && IsWindow(installBtn_)) {
         SetWindowPos(installBtn_, nullptr, contentLeft, layout.installY, kInstallBtnWidth, kInstallBtnHeight,
                      SWP_NOZORDER | SWP_NOACTIVATE);
-        EnableWindow(installBtn_, !archiveMissing_);
+        EnableWindow(installBtn_, !archiveMissing_ && !busy_);
     }
     if (verifyFilesBtn_ && IsWindow(verifyFilesBtn_)) {
         SetWindowPos(verifyFilesBtn_, nullptr, verifyBtnX, layout.installY, kVerifyBtnWidth, kInstallBtnHeight,
@@ -5659,6 +5752,9 @@ void Gui::ApplyDriveList(DriveListPayload* payload) {
         return;
     }
 
+    // The choice as it stands now, not as it was when the scan started: the user may have changed it meanwhile.
+    const std::wstring previous = SelectedDrive();
+
     const int count = static_cast<int>(SendMessageW(driveCombo_, CB_GETCOUNT, 0, 0));
     for (int i = 0; i < count; ++i) {
         const auto* letter = reinterpret_cast<std::wstring*>(SendMessageW(driveCombo_, CB_GETITEMDATA, i, 0));
@@ -5668,24 +5764,34 @@ void Gui::ApplyDriveList(DriveListPayload* payload) {
     SendMessageW(driveCombo_, CB_RESETCONTENT, 0, 0);
     const auto& drives = payload->drives;
     int restoreIdx = -1;
+    bool replaced = false;
     for (size_t i = 0; i < drives.size(); ++i) {
         const auto& d = drives[i];
         SendMessageW(driveCombo_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(d.display.c_str()));
         const int idx = static_cast<int>(SendMessageW(driveCombo_, CB_GETCOUNT, 0, 0)) - 1;
         SendMessageW(driveCombo_, CB_SETITEMDATA, idx, reinterpret_cast<LPARAM>(new std::wstring(d.letter)));
-        if (!payload->previous.empty() && d.letter == payload->previous) {
-            restoreIdx = idx;
+        if (!previous.empty() && d.letter == previous) {
+            // Same letter but another size: the stick was swapped, so do not keep it selected.
+            const auto before = std::find_if(lastDrives_.begin(), lastDrives_.end(),
+                                             [&](const DriveInfo& old) { return old.letter == previous; });
+            if (before != lastDrives_.end() && before->totalBytes != d.totalBytes) {
+                replaced = true;
+            } else {
+                restoreIdx = idx;
+            }
         }
     }
+    lastDrives_ = drives;
 
-    const int def = restoreIdx >= 0 ? restoreIdx : DefaultDriveIndex(drives);
-    if (def >= 0) {
-        SendMessageW(driveCombo_, CB_SETCURSEL, def, 0);
+    const int def = replaced ? -1 : (restoreIdx >= 0 ? restoreIdx : DefaultDriveIndex(drives));
+    SendMessageW(driveCombo_, CB_SETCURSEL, def >= 0 ? def : -1, 0);
+    LogDriveListSelection(drives, def, previous, restoreIdx);
+    if (replaced) {
+        SetStatusBar(i18n::Tr(L"status.selected_drive_changed", previous));
     }
-    LogDriveListSelection(drives, def, payload->previous, restoreIdx);
 
-    const bool notified = payload->fromDeviceChange &&
-                          ApplyDriveChangeNotifications(payload->lettersBefore, drives, payload->selectedBefore);
+    const bool notified = replaced || (payload->fromDeviceChange &&
+                          ApplyDriveChangeNotifications(payload->lettersBefore, drives, payload->selectedBefore));
     RefreshDriveVentoyStatus(!notified);
 
     driveRefreshInFlight_.store(false, std::memory_order_release);

@@ -19,6 +19,9 @@ BOOL WINAPI ConsoleCtrlHandler(const DWORD type) {
     if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT || type == CTRL_CLOSE_EVENT) {
         RequestCancel();
         if (type == CTRL_CLOSE_EVENT) {
+            // Windows ends the process a few seconds after a console close; give the worker that
+            // long to see the cancel, unmount and clean up before leaving.
+            Sleep(3000);
             ExitProcess(4);
         }
         return TRUE;

@@ -485,6 +485,12 @@ int HttpPostJsonInternal(const std::wstring& url, const std::string& jsonBody, c
         return 0;
     }
 
+    // WinHTTP takes the lengths as DWORD; a larger body would be sent truncated but signed in full.
+    if (jsonBody.size() > 0x7FFFFFFFull) {
+        error = L"Request body is too large";
+        CloseHttpHandles(request, connect, session);
+        return 0;
+    }
     if (!AddIngestSignatureHeaders(request, signingKey, parts.path, jsonBody.data(), jsonBody.size())) {
         error = L"Could not sign request";
         CloseHttpHandles(request, connect, session);
@@ -1115,6 +1121,11 @@ HttpMultipartResult HttpPostMultipartUpload(const std::wstring& url, const std::
         return result;
     }
 
+    if (payload.size() > 0x7FFFFFFFull) {
+        result.error = L"Upload is too large";
+        CloseHttpHandles(request, connect, session);
+        return result;
+    }
     if (!AddIngestSignatureHeaders(request, signingKey, parts.path, payload.data(), payload.size())) {
         result.error = L"Could not sign request";
         CloseHttpHandles(request, connect, session);

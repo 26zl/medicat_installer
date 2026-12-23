@@ -409,6 +409,8 @@ private:
     std::atomic<uint64_t> driveListGeneration_{0};
     std::atomic<uint64_t> ventoyStatusGeneration_{0};
     BusyProgressMode busyProgressMode_ = BusyProgressMode::None;
+    std::vector<DriveInfo> lastDrives_;  // the list the drive combo was last filled from
+    bool busy_ = false;  // set by SetBusy; layout and archive checks must not re-enable controls while true
 
     struct SnowFlake {
         float x = 0.0f;

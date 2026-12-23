@@ -151,12 +151,26 @@ bool AttachCliConsole() {
     return true;
 }
 
+// wcout in the "C" locale stops printing at the first character above U+00FF (Polish, Turkish text),
+// so write to the console directly, or as UTF-8 when redirected.
 void WriteCliLine(const std::wstring& line) {
-    std::wcout << line << std::endl;
+    const HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out == nullptr || out == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    DWORD mode = 0;
+    DWORD written = 0;
+    if (GetConsoleMode(out, &mode)) {
+        const std::wstring text = line + L"\r\n";
+        WriteConsoleW(out, text.c_str(), static_cast<DWORD>(text.size()), &written, nullptr);
+    } else {
+        const std::string text = WideToUtf8(line) + "\r\n";
+        WriteFile(out, text.data(), static_cast<DWORD>(text.size()), &written, nullptr);
+    }
 }
 
 void WriteCliUtf8(const std::string& line) {
-    std::cout << line << std::endl;
+    WriteCliLine(Utf8ToWide(line));
 }
 
 namespace {
@@ -285,7 +299,7 @@ Diagnostics:
 Exit codes: 0 ok, 1 error, 2 bad args, 3 need admin, 4 cancelled, 5 verify failed, 6 re-extract incomplete,
             7 drive has no MediCat
 
-Administrator required for /install. Logs: logs\\ beside the exe.)");
+Administrator required for /install. Logs: logs\ beside the exe.)");
 }
 
 void PrintCliVersion() {
