@@ -1733,8 +1733,9 @@ void App::RunPreInstallThread(std::wstring drive, const bool format, const bool 
         std::wstring archiveMessage;
         std::wstring archiveTitle;
         // Held until the install ends, so the hashed file is the one 7-Zip extracts.
+        const std::wstring checkedArchive = NormalizeMediCatArchivePath(archive);
         ArchiveLock archiveLock;
-        if (!archiveLock.Acquire(NormalizeMediCatArchivePath(archive), archiveMessage)) {
+        if (!archiveLock.Acquire(checkedArchive, archiveMessage)) {
             PostArchiveCheckFailed(archiveMessage, i18n::Tr(L"titles.archive_not_found"));
             return;
         }
@@ -1769,8 +1770,9 @@ void App::RunPreInstallThread(std::wstring drive, const bool format, const bool 
 
         PostSetBusyMode(BusyProgressMode::FileLog);
         MarkOperationStart();
+        // The file that was locked and hashed is the one that gets extracted, not a fresh lookup.
         RunInstallThread(std::move(drive), format, runVentoy, std::move(pinVersion), ventoyInstall,
-                         std::move(packBrowse));
+                         std::move(packBrowse), checkedArchive);
     } catch (...) {
         log_->Error(L"Pre-install thread crashed with an unexpected exception");
         PostDone(false, i18n::Tr(L"messages.installation_error", L"unexpected error"),
@@ -1779,9 +1781,8 @@ void App::RunPreInstallThread(std::wstring drive, const bool format, const bool 
 }
 
 void App::RunInstallThread(std::wstring drive, bool format, bool runVentoy, std::wstring pinVersion,
-                            VentoyInstallOptions ventoyInstall, std::wstring packBrowse) {
+                            VentoyInstallOptions ventoyInstall, std::wstring packBrowse, std::wstring archive) {
     const std::wstring root = root_;
-    const std::wstring archive = ResolveArchivePath(cliOptions_.has_value() ? cliOptions_->archivePath : L"");
     const std::wstring sevenZip = sevenZa_;
     const bool autoYes = ShouldAutoConfirm();
     const bool quiet = IsQuiet();

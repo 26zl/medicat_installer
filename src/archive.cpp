@@ -209,8 +209,15 @@ bool VerifySolidMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release,
         return false;
     }
 
+    // One read for both digests: the archive is about 23 GB.
+    const bool checkSha256 = release.sha256 != nullptr && release.sha256[0] != '\0';
     std::string md5Hex;
-    if (!ComputeFileMd5(info.path, md5Hex, error, nullptr, onProgress)) {
+    std::string sha256Hex;
+    if (checkSha256) {
+        if (!ComputeFileMd5AndSha256(info.path, md5Hex, sha256Hex, error, nullptr, onProgress)) {
+            return false;
+        }
+    } else if (!ComputeFileMd5(info.path, md5Hex, error, nullptr, onProgress)) {
         return false;
     }
     info.md5Hex = md5Hex;
@@ -222,18 +229,11 @@ bool VerifySolidMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release,
         return false;
     }
 
-    if (release.sha256 != nullptr && release.sha256[0] != '\0') {
-        std::string sha256Hex;
-        if (!ComputeFileSha256(info.path, sha256Hex, error, nullptr, onProgress)) {
-            return false;
-        }
-        if (_stricmp(sha256Hex.c_str(), release.sha256) != 0) {
-            info.state = MediCatArchiveState::HashMismatch;
-            info.md5Hex = md5Hex;
-            info.expectedMd5Hex = release.md5;
-            error = L"SHA-256 mismatch";
-            return false;
-        }
+    if (checkSha256 && _stricmp(sha256Hex.c_str(), release.sha256) != 0) {
+        info.state = MediCatArchiveState::HashMismatch;
+        info.expectedMd5Hex = release.md5;
+        error = L"SHA-256 mismatch";
+        return false;
     }
 
     info.state = MediCatArchiveState::Verified;

@@ -180,6 +180,8 @@ FILETIME NewestKnownCliLogWriteTime(const std::wstring& logsDir, const std::wstr
     return newest;  // zeroed if none known
 }
 
+// Only for logs left by versions that ran Ventoy2Disk beside the exe; now RunVentoyInstall copies cli_log.txt
+// from the protected tool folder into logs\ right after each run.
 void PullVentoyCliLogIntoLogs(const std::wstring& exeDir, const std::wstring& logsDir,
                               const std::wstring& archiveDir) {
     const std::wstring ventoyCli = JoinPath(JoinPath(exeDir, L"Ventoy2Disk"), L"cli_log.txt");
@@ -249,7 +251,7 @@ void PrepareInstallerLogs() {
     CreateDirectoryW(archiveDir.c_str(), nullptr);
 
     for (const wchar_t* name : kSessionLogFiles) {
-        // cli_* live under Ventoy2Disk historically; others may sit beside the exe.
+        // cli_* lived under Ventoy2Disk beside the exe in earlier versions; others may sit beside the exe.
         if (wcsncmp(name, L"cli_", 4) == 0) {
             continue;
         }
@@ -304,7 +306,7 @@ DWORD ParsePidDirName(const std::wstring& name) {
 
 namespace {
 std::mutex g_tempDirMutex;
-std::wstring cached;
+std::wstring g_toolFolder;  // path of this run's tool folder, empty until first use
 bool g_tempDirProtected = false;
 }  // namespace
 
@@ -319,8 +321,8 @@ std::wstring GetMedicatTempDir() {
     // writable by a normal process of the same user: a random name under %SystemRoot%\Temp, created
     // fresh with a DACL for SYSTEM and Administrators only. Falls back to the per-user temp folder.
     std::lock_guard<std::mutex> lock(g_tempDirMutex);
-    if (!cached.empty()) {
-        return cached;
+    if (!g_toolFolder.empty()) {
+        return g_toolFolder;
     }
 
     wchar_t windowsDir[MAX_PATH]{};
@@ -352,9 +354,9 @@ std::wstring GetMedicatTempDir() {
                 const BOOL created = CreateDirectoryW(dir.c_str(), &attributes);
                 LocalFree(descriptor);
                 if (created) {
-                    cached = dir;
+                    g_toolFolder = dir;
                     g_tempDirProtected = true;
-                    return cached;
+                    return g_toolFolder;
                 }
             }
         }
@@ -362,9 +364,9 @@ std::wstring GetMedicatTempDir() {
 
     const std::wstring root = GetMedicatTempRoot();
     CreateDirectoryW(root.c_str(), nullptr);
-    cached = JoinPath(root, std::to_wstring(GetCurrentProcessId()));
-    CreateDirectoryW(cached.c_str(), nullptr);
-    return cached;
+    g_toolFolder = JoinPath(root, std::to_wstring(GetCurrentProcessId()));
+    CreateDirectoryW(g_toolFolder.c_str(), nullptr);
+    return g_toolFolder;
 }
 
 void CleanupMedicatTempOnExit() {
@@ -381,7 +383,9 @@ void CleanupMedicatTempOnExit() {
     if (windowsLen > 0 && windowsLen < MAX_PATH) {
         std::error_code listEc;
         const std::wstring prefix = L"MedicatInstaller-";
-        for (const fs::directory_entry& entry : fs::directory_iterator(JoinPath(windowsDir, L"Temp"), listEc)) {
+        for (fs::directory_iterator it(JoinPath(windowsDir, L"Temp"), listEc), end; !listEc && it != end;
+             it.increment(listEc)) {
+            const fs::directory_entry& entry = *it;
             const std::wstring name = entry.path().filename().wstring();
             if (name.compare(0, prefix.size(), prefix) != 0) {
                 continue;
@@ -412,10 +416,8 @@ void CleanupMedicatTempOnExit() {
     }
 
     const DWORD currentPid = GetCurrentProcessId();
-    for (const fs::directory_entry& entry : fs::directory_iterator(root, ec)) {
-        if (ec) {
-            break;
-        }
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        const fs::directory_entry& entry = *it;
 
         if (!entry.is_directory(ec)) {
             fs::remove(entry.path(), ec);

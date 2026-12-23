@@ -192,7 +192,7 @@ Everything is written to `logs/` beside the exe; the previous sessions rotate in
 | File | Writer | When |
 |------|--------|------|
 | `medicat_installer.log` | `log.cpp`, `debug.cpp` | Every session (includes diagnostic sections) |
-| `ventoy.log` | `ventoy.cpp` | Ventoy2Disk output during install or update |
+| `ventoy.log` | `ventoy.cpp` | Ventoy2Disk output during install or update (the tool runs in the protected folder; `cli_log.txt` is copied into `logs/` after each run) |
 | `extract.log` | `extract.cpp` | Full 7za extract |
 | `reextract.log` | `extract.cpp` | Selective re-extract |
 | `aria.log` | `download.cpp` | aria2c HTTP/torrent download |

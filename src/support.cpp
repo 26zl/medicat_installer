@@ -269,7 +269,7 @@ bool StageSupportLogFiles(const std::wstring& installerRoot, const std::vector<s
             }
         }
 
-        // Zip entries stay flat basenames for allowlisted logs; keep Ventoy2Disk\ for CLI artifacts.
+        // Zip entries stay flat basenames for allowlisted logs; Ventoy2Disk\ entries only exist for logs of earlier versions.
         const std::wstring destinationPath = JoinPath(stagingDir, name);
         if (!EnsureParentDirectory(destinationPath)) {
             continue;
@@ -522,7 +522,8 @@ std::vector<std::wstring> CollectSupportLogFiles(const std::wstring& installerRo
         tryAddLogBasename(*name);
     }
     for (const wchar_t* const* name = kVentoyCliFiles; *name != nullptr; ++name) {
-        // Prefer flat logs\cli_log.txt; fall back to Ventoy2Disk\ for older layouts / mid-run.
+        // Prefer flat logs\cli_log.txt (copied there after every Ventoy run); Ventoy2Disk\ beside the exe is only a
+        // leftover of earlier versions.
         bool already = false;
         for (const std::wstring& existing : files) {
             if (existing == *name) {

@@ -3316,6 +3316,11 @@ void Gui::OpenMessageDialogInternal(const std::wstring& message, const std::wstr
                                     const MessageDialogKind kind, const MessageDialogFooter footer,
                                     const bool modal) {
     if (messageDialog_ && IsWindow(messageDialog_)) {
+        if (messageDialogModalActive_) {
+            // A question is being replaced by another message: it counts as answered "no", and the new
+            // message (modeless, or refused above for a question) never supplies its answer.
+            messageDialogModalResult_ = false;
+        }
         DestroyWindow(messageDialog_);
     }
 
@@ -4763,32 +4768,32 @@ void Gui::OnCreate(HWND hwnd) {
         kMargin, initialLayout.contentTop, kContentWidth, 24, hwnd, nullptr, instance_, nullptr);
     driveCombo_ = CreateWindowW(
         WC_COMBOBOXW, nullptr,
-        CBS_DROPDOWNLIST | WS_CHILD | WS_VISIBLE | WS_VSCROLL,
+        CBS_DROPDOWNLIST | WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP,
         kMargin, initialLayout.driveComboY, kContentWidth, 300, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kDriveComboId)), instance_, nullptr);
 
     showAllDrivesCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.show_all_drives").c_str(),
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE,
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,
         kMargin, initialLayout.showAllDrivesY, kContentWidth, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kShowAllDrivesCheckId)), instance_, nullptr);
 
     formatCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.format_checkbox").c_str(),
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE,
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,
         kMargin, initialLayout.formatY, kContentWidth, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kFormatCheckId)), instance_, nullptr);
     SendMessageW(formatCheck_, BM_SETCHECK, BST_CHECKED, 0);
 
     ventoyActionCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.install_ventoy_checkbox").c_str(),
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE,
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,
         kMargin, initialLayout.ventoyActionY, kContentWidth, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kVentoyActionCheckId)), instance_, nullptr);
 
     advancedCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.advanced_options").c_str(),
-        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE,
+        WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,
         kMargin, initialLayout.advancedY, 260, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kAdvancedCheckId)), instance_, nullptr);
 
@@ -4799,33 +4804,33 @@ void Gui::OnCreate(HWND hwnd) {
 
     releaseVersionCombo_ = CreateWindowW(
         WC_COMBOBOXW, nullptr,
-        CBS_DROPDOWNLIST | WS_CHILD | WS_VSCROLL,
+        CBS_DROPDOWNLIST | WS_CHILD | WS_VSCROLL | WS_TABSTOP,
         kMargin + 190, initialLayout.releaseVersionY, 200, 300, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kReleaseVersionComboId)), instance_, nullptr);
     PopulateReleaseVersionCombo();
 
     pinVentoyCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.pin_ventoy_version").c_str(),
-        WS_CHILD | BS_AUTOCHECKBOX | BS_MULTILINE,
+        WS_CHILD | BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,
         kMargin + 20, initialLayout.pinVentoyY, 260, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kPinVentoyCheckId)), instance_, nullptr);
 
     ventoyVersionCombo_ = CreateWindowW(
         WC_COMBOBOXW, nullptr,
-        CBS_DROPDOWNLIST | WS_CHILD | WS_VSCROLL,
+        CBS_DROPDOWNLIST | WS_CHILD | WS_VSCROLL | WS_TABSTOP,
         270, initialLayout.pinVentoyY - 2, 270, 300, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kVentoyVersionEditId)), instance_, nullptr);
 
     ventoySecureBootCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.ventoy_secure_boot").c_str(),
-        WS_CHILD | BS_AUTOCHECKBOX | BS_MULTILINE,
+        WS_CHILD | BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,
         kMargin + 20, initialLayout.ventoySecureBootY, kContentWidth - 20, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kVentoySecureBootCheckId)), instance_, nullptr);
     SendMessageW(ventoySecureBootCheck_, BM_SETCHECK, BST_CHECKED, 0);
 
     ventoyGptCheck_ = CreateWindowW(
         L"BUTTON", i18n::Tr(L"ui.ventoy_gpt_partition").c_str(),
-        WS_CHILD | BS_AUTOCHECKBOX | BS_MULTILINE,
+        WS_CHILD | BS_AUTOCHECKBOX | BS_MULTILINE | WS_TABSTOP,
         kMargin + 20, initialLayout.gptY, kContentWidth - 20, kCheckboxRowHeight, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kVentoyGptCheckId)), instance_, nullptr);
 
@@ -4836,7 +4841,7 @@ void Gui::OnCreate(HWND hwnd) {
 
     updatePackEdit_ = CreateWindowW(
         L"EDIT", L"",
-        WS_CHILD | ES_READONLY | ES_AUTOHSCROLL | WS_BORDER,
+        WS_CHILD | ES_READONLY | ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP,
         kMargin + 20, initialLayout.updatePackY + 20, 300, 24, hwnd,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kUpdatePackEditId)), instance_, nullptr);
 

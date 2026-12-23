@@ -387,29 +387,26 @@ void PaintFlatIconButton(HDC hdc, const RECT& rc, HICON icon, const ButtonStyle 
     DrawIconEx(hdc, x, y, icon, iconSize, iconSize, 0, nullptr, DI_NORMAL);
 }
 
+// The Make*Font functions return one shared font each, for the process lifetime: callers never delete them.
 HFONT MakeUiFont() {
-    // One shared font for the process lifetime: callers never delete it.
     static const HFONT font = CreateFontW(-15, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     return font;
 }
 
 HFONT MakeTitleFont() {
-    // One shared font for the process lifetime: callers never delete it.
     static const HFONT font = CreateFontW(-22, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI Semibold");
     return font;
 }
 
 HFONT MakeSubtitleFont() {
-    // One shared font for the process lifetime: callers never delete it.
     static const HFONT font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_DONTCARE, L"Segoe UI");
     return font;
 }
 
 HFONT MakeLogFont() {
-    // One shared font for the process lifetime: callers never delete it.
     static const HFONT font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FIXED_PITCH | FF_MODERN, L"Cascadia Mono");
     return font;

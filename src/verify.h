@@ -74,6 +74,10 @@ bool ComputeFileMd5(const std::wstring& path, std::string& outHex, std::wstring&
                     const FileHashProgressFn& onProgress = {});
 bool ComputeFileSha256(const std::wstring& path, std::string& outHex, std::wstring& error,
                        uint64_t* outBytesRead = nullptr, const FileHashProgressFn& onProgress = {});
+// MD5 and SHA-256 of one file in a single read (the 23 GB MediCat archive is checked against both).
+bool ComputeFileMd5AndSha256(const std::wstring& path, std::string& outMd5Hex, std::string& outSha256Hex,
+                             std::wstring& error, uint64_t* outBytesRead = nullptr,
+                             const FileHashProgressFn& onProgress = {});
 bool ComputeFileSha1(const std::wstring& path, std::string& outHex, std::wstring& error,
                      uint64_t* outBytesRead = nullptr, const FileHashProgressFn& onProgress = {});
 bool ComputeFileSha512(const std::wstring& path, std::string& outHex, std::wstring& error,
