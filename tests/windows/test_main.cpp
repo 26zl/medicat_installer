@@ -377,6 +377,15 @@ void TestExtractWithUnicodeNames() {
         Check(contains(seenFull, name), "a non-ASCII name is decoded correctly in the progress output (full extract)");
     }
 
+    for (const std::wstring& line : seenFull) {
+        std::printf("  [full] progress file: %s\n", medicat::WideToUtf8(line).c_str());
+    }
+    {
+        std::ifstream log((base / L"full.log").wstring(), std::ios::binary);
+        std::string raw((std::istreambuf_iterator<char>(log)), std::istreambuf_iterator<char>());
+        std::printf("  [full] raw log:\n%s\n", raw.substr(0, 1500).c_str());
+    }
+
     std::vector<std::wstring> seenList;
     const fs::path outList = base / L"list";
     const medicat::ExtractResult selective = medicat::Extract7zArchiveSelective(
