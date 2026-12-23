@@ -49,30 +49,12 @@ DWORD EmbeddedResourceSize(HINSTANCE instance, int resourceId) {
     return SizeofResource(instance, resource);
 }
 
-DWORD FileSizeOnDisk(const std::wstring& path) {
-    WIN32_FILE_ATTRIBUTE_DATA info{};
-    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &info)) {
-        return 0;
-    }
-    ULARGE_INTEGER size;
-    size.LowPart = info.nFileSizeLow;
-    size.HighPart = info.nFileSizeHigh;
-    if (size.QuadPart > MAXDWORD) {
-        return MAXDWORD;
-    }
-    return size.LowPart;
-}
-
+// Always rewritten from the embedded resource: a file left in the folder is never trusted.
 bool EnsureExtracted(HINSTANCE instance, int resourceId, const std::wstring& outPath) {
-    const DWORD embeddedSize = EmbeddedResourceSize(instance, resourceId);
-    if (embeddedSize == 0) {
+    if (EmbeddedResourceSize(instance, resourceId) == 0) {
         return false;
     }
-
-    if (FileExists(outPath) && FileSizeOnDisk(outPath) == embeddedSize) {
-        return true;
-    }
-
+    DeleteFileW(outPath.c_str());
     return ExtractResourceToFile(instance, resourceId, outPath);
 }
 
@@ -141,16 +123,6 @@ bool EnsureMd5Manifest(HINSTANCE instance, const std::wstring& dir, const std::w
         return false;
     }
 
-    if (FileExists(md5Path)) {
-        WIN32_FILE_ATTRIBUTE_DATA gzInfo{};
-        WIN32_FILE_ATTRIBUTE_DATA md5Info{};
-        if (GetFileAttributesExW(gzPath.c_str(), GetFileExInfoStandard, &gzInfo) &&
-            GetFileAttributesExW(md5Path.c_str(), GetFileExInfoStandard, &md5Info) &&
-            CompareFileTime(&md5Info.ftLastWriteTime, &gzInfo.ftLastWriteTime) >= 0) {
-            return true;
-        }
-    }
-
     DeleteFileW(md5Path.c_str());
     return DecompressGzipWith7za(sevenZa, gzPath, dir, md5Path);
 }
@@ -162,16 +134,6 @@ bool EnsureAria2c(HINSTANCE instance, const std::wstring& dir, const std::wstrin
     if (!EnsureExtracted(instance, IDR_ARIA2C, gzPath)) {
         aria2cPath.clear();
         return false;
-    }
-
-    if (FileExists(aria2cPath)) {
-        WIN32_FILE_ATTRIBUTE_DATA gzInfo{};
-        WIN32_FILE_ATTRIBUTE_DATA exeInfo{};
-        if (GetFileAttributesExW(gzPath.c_str(), GetFileExInfoStandard, &gzInfo) &&
-            GetFileAttributesExW(aria2cPath.c_str(), GetFileExInfoStandard, &exeInfo) &&
-            CompareFileTime(&exeInfo.ftLastWriteTime, &gzInfo.ftLastWriteTime) >= 0) {
-            return true;
-        }
     }
 
     DeleteFileW(aria2cPath.c_str());

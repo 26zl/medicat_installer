@@ -2291,7 +2291,11 @@ void Gui::OpenFileLogFolder() {
     const std::wstring path = FileLogPathForTab(fileLogActiveTab_);
     if (FileExists(path)) {
         const std::wstring args = L"/select,\"" + path + L"\"";
-        ShellExecuteW(nullptr, L"open", L"explorer.exe", args.c_str(), nullptr, SW_SHOWNORMAL);
+        wchar_t windowsDir[MAX_PATH]{};
+        const UINT windowsLen = GetWindowsDirectoryW(windowsDir, MAX_PATH);
+        const std::wstring explorer =
+            windowsLen > 0 && windowsLen < MAX_PATH ? JoinPath(windowsDir, L"explorer.exe") : std::wstring(L"explorer.exe");
+        ShellExecuteW(nullptr, L"open", explorer.c_str(), args.c_str(), nullptr, SW_SHOWNORMAL);
     } else {
         ShellExecuteW(nullptr, L"open", logsDir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
@@ -3316,12 +3320,12 @@ void Gui::OpenMessageDialogInternal(const std::wstring& message, const std::wstr
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMsgDialogOkBtnId)), instance_, nullptr);
 
     messageDialogYesBtn_ = CreateWindowW(
-        L"BUTTON", i18n::Tr(L"ui.dialog_yes").c_str(), WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 100,
+        L"BUTTON", i18n::Tr(L"ui.dialog_yes").c_str(), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 100,
         kMsgDialogBtnHeight, messageDialog_,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMsgDialogYesBtnId)), instance_, nullptr);
 
     messageDialogNoBtn_ = CreateWindowW(
-        L"BUTTON", i18n::Tr(L"ui.dialog_no").c_str(), WS_CHILD | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 100,
+        L"BUTTON", i18n::Tr(L"ui.dialog_no").c_str(), WS_CHILD | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 0, 100,
         kMsgDialogBtnHeight, messageDialog_,
         reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMsgDialogNoBtnId)), instance_, nullptr);
 
@@ -4390,6 +4394,13 @@ LRESULT CALLBACK Gui::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_COMMAND:
             self->OnCommand(wp, lp);
             return 0;
+        case WM_CLOSE:
+            if (self->busyProgressMode_ != BusyProgressMode::None &&
+                !self->ShowConfirmDialog(i18n::Tr(L"messages.close_while_busy"), i18n::Tr(L"titles.close_while_busy"),
+                                         MessageDialogKind::Warning)) {
+                return 0;
+            }
+            break;
         case WM_DEVICECHANGE:
             if (self->HandleDeviceChange(wp, lp)) {
                 return 0;

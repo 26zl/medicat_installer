@@ -145,7 +145,10 @@ def load_remove_list(path: Path) -> list[str]:
     for item in items:
         if not isinstance(item, str) or not item.strip():
             raise SystemExit(f"Invalid remove entry in {path}: {item!r}")
-        out.append(normalize_rel(item))
+        rel = normalize_rel(item)
+        if ".." in rel.split("/") or ":" in rel or rel.startswith("//") or not rel:
+            raise SystemExit(f"Unsafe remove entry in {path}: {item!r}")
+        out.append(rel)
     return sorted(set(out))
 
 

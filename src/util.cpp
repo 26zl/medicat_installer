@@ -1,14 +1,19 @@
 #include "util.h"
 
+#include <windows.h>
+#include <bcrypt.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <shlwapi.h>
-#include <windows.h>
 
 #include <algorithm>
 #include <cwchar>
 #include <filesystem>
+#include <mutex>
 #include <sstream>
 #include <vector>
+
+#pragma comment(lib, "bcrypt.lib")
 
 namespace medicat {
 
@@ -298,16 +303,59 @@ DWORD ParsePidDirName(const std::wstring& name) {
 }  // namespace
 
 std::wstring GetMedicatTempDir() {
+    // The installer is elevated and runs 7za.exe and aria2c.exe from here, so the folder must not be
+    // writable by a normal process of the same user: a random name under %SystemRoot%\Temp, created
+    // fresh with a DACL for SYSTEM and Administrators only. Falls back to the per-user temp folder.
+    static std::wstring cached;
+    static std::mutex cachedMutex;
+    std::lock_guard<std::mutex> lock(cachedMutex);
+    if (!cached.empty()) {
+        return cached;
+    }
+
+    wchar_t windowsDir[MAX_PATH]{};
+    const UINT windowsLen = GetWindowsDirectoryW(windowsDir, MAX_PATH);
+    if (windowsLen > 0 && windowsLen < MAX_PATH) {
+        BYTE random[8]{};
+        if (BCryptGenRandom(nullptr, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0) {
+            static const wchar_t kHex[] = L"0123456789abcdef";
+            std::wstring name = L"MedicatInstaller-" + std::to_wstring(GetCurrentProcessId()) + L"-";
+            for (const BYTE byte : random) {
+                name.push_back(kHex[byte >> 4]);
+                name.push_back(kHex[byte & 0x0F]);
+            }
+            const std::wstring dir = JoinPath(JoinPath(windowsDir, L"Temp"), name);
+
+            PSECURITY_DESCRIPTOR descriptor = nullptr;
+            if (ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
+                                                                     SDDL_REVISION_1, &descriptor, nullptr)) {
+                SECURITY_ATTRIBUTES attributes{};
+                attributes.nLength = sizeof(attributes);
+                attributes.lpSecurityDescriptor = descriptor;
+                const BOOL created = CreateDirectoryW(dir.c_str(), &attributes);
+                LocalFree(descriptor);
+                if (created) {
+                    cached = dir;
+                    return cached;
+                }
+            }
+        }
+    }
+
     const std::wstring root = GetMedicatTempRoot();
     CreateDirectoryW(root.c_str(), nullptr);
-
-    const std::wstring dir = JoinPath(root, std::to_wstring(GetCurrentProcessId()));
-    CreateDirectoryW(dir.c_str(), nullptr);
-    return dir;
+    cached = JoinPath(root, std::to_wstring(GetCurrentProcessId()));
+    CreateDirectoryW(cached.c_str(), nullptr);
+    return cached;
 }
 
 void CleanupMedicatTempOnExit() {
     namespace fs = std::filesystem;
+
+    {
+        std::error_code removeEc;
+        fs::remove_all(GetMedicatTempDir(), removeEc);
+    }
 
     const std::wstring root = GetMedicatTempRoot();
     if (root.empty()) {
@@ -619,10 +667,8 @@ std::wstring ExpandEnvironmentPath(const wchar_t* pathTemplate) {
 
 bool TryKnownTorrentClients(const wchar_t* magnetUrl) {
     static const wchar_t* kTorrentClientPaths[] = {
-        L"%LocalAppData%\\Programs\\qBittorrent\\qbittorrent.exe",
         L"%ProgramFiles%\\qBittorrent\\qbittorrent.exe",
         L"%ProgramFiles(x86)%\\qBittorrent\\qbittorrent.exe",
-        L"%AppData%\\uTorrent\\uTorrent.exe",
         L"%ProgramFiles%\\BitTorrent\\BitTorrent.exe",
         L"%ProgramFiles(x86)%\\BitTorrent\\BitTorrent.exe",
         L"%ProgramFiles%\\Deluge\\deluge.exe",

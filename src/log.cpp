@@ -39,7 +39,7 @@ std::wstring NowStamp() {
 }  // namespace
 
 Logger::Logger(std::wstring path) : path_(std::move(path)) {
-    std::ofstream out(WideToUtf8(path_), std::ios::app);
+    std::ofstream out(path_.c_str(), std::ios::app);
     out << "========================================\n";
     out << "MediCat Installer (C++) - " << WideToUtf8(NowStamp()) << "\n";
     out << "========================================\n";
@@ -59,7 +59,7 @@ void Logger::Write(const std::wstring& level, const std::wstring& message) {
     const std::wstring stamp = NowStamp();
     const std::wstring line = L"[" + stamp + L"] " + level + L": " + message;
 
-    std::ofstream out(WideToUtf8(path_), std::ios::app);
+    std::ofstream out(path_.c_str(), std::ios::app);
     out << WideToUtf8(line) << "\n";
     out.flush();
 

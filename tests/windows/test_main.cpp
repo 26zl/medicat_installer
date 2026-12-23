@@ -6,6 +6,7 @@
 #include "drives.h"
 #include "extras.h"
 #include "spec_generated.h"
+#include "support.h"
 #include "update_pack.h"
 #include "verify.h"
 
@@ -13,6 +14,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -155,6 +157,23 @@ void TestProtectedDrives() {
     }
 }
 
+void TestSupportHelpers() {
+    using medicat::ParseJsonBoolPreference;
+    using medicat::RedactSupportLogText;
+
+    Check(ParseJsonBoolPreference("{\"k\": true}", "k") == std::optional<bool>(true), "preference true is read");
+    Check(ParseJsonBoolPreference("{\"k\" : true}", "k") == std::optional<bool>(true), "spacing around the colon is accepted");
+    Check(ParseJsonBoolPreference("{\"k\" : false}", "k") == std::optional<bool>(false), "spaced false is false");
+    Check(ParseJsonBoolPreference("{\"k\":FALSE}", "k") == std::optional<bool>(false), "anything but true is false");
+    Check(ParseJsonBoolPreference("{\"k\":\"true\"}", "k") == std::optional<bool>(false), "a string is not true");
+    Check(!ParseJsonBoolPreference("{}", "k").has_value(), "a missing key is nullopt");
+
+    const std::string redacted = RedactSupportLogText("C:\\Users\\Alice\\x on PC-ALICE by alice", "C:\\Users\\Alice",
+                                                      "pc-alice", "ALICE");
+    Check(redacted == "<profile>\\x on <computer> by <user>", "profile, computer and user names are redacted");
+    Check(RedactSupportLogText("ab", "", "", "ab") == "ab", "names shorter than three characters are left alone");
+}
+
 void TestPresenceCheck() {
     wchar_t dir[MAX_PATH]{};
     GetTempPathW(MAX_PATH, dir);
@@ -258,6 +277,7 @@ int main() {
     TestExtrasCatalog();
     TestFileHashing();
     TestProtectedDrives();
+    TestSupportHelpers();
     TestPresenceCheck();
     TestUpdatePackInfo();
     TestReleaseTable();

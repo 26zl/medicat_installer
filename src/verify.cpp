@@ -777,26 +777,6 @@ void AppendManifestCandidates(const std::wstring& directory, std::vector<std::ws
     candidates.push_back(JoinPath(directory, L"hasher\\drivefiles.md5"));
 }
 
-bool TryParentDirectory(std::wstring& directory) {
-    if (directory.empty()) {
-        return false;
-    }
-
-    wchar_t buffer[MAX_PATH]{};
-    wcsncpy_s(buffer, directory.c_str(), _TRUNCATE);
-    if (!PathRemoveFileSpecW(buffer) || buffer[0] == L'\0') {
-        return false;
-    }
-
-    const std::wstring parent(buffer);
-    if (parent == directory) {
-        return false;
-    }
-
-    directory = parent;
-    return true;
-}
-
 }  // namespace
 
 namespace {
@@ -950,13 +930,9 @@ bool EnsureMedicatMd5Manifest(const std::wstring& installerRoot, const std::wstr
 
     AppendManifestCandidates(tempDir, candidates);
 
-    std::wstring walk = installerRoot;
-    for (int depth = 0; depth < 8; ++depth) {
-        AppendManifestCandidates(walk, candidates);
-        if (!TryParentDirectory(walk)) {
-            break;
-        }
-    }
+    // Only the installer's own folder: a manifest found in a parent folder (Downloads, a drive root) is
+    // not something the user placed next to the installer, and a planted one would make bad files verify.
+    AppendManifestCandidates(installerRoot, candidates);
 
     for (const auto& candidate : candidates) {
         if (!FileExists(candidate)) {

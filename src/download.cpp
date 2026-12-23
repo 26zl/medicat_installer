@@ -1222,7 +1222,7 @@ bool TorrentDownloadFileWithProgress(const std::wstring& url, const std::wstring
     }
 
     const std::wstring torrentPath = JoinPath(GetMedicatTempDir(), L"MediCat_USB_v21.12.torrent");
-    if (!DownloadFileWithWinHttp(url, torrentPath, nullptr, error, RedirectPolicy::FollowAll)) {
+    if (!DownloadFileWithWinHttp(url, torrentPath, nullptr, error, RedirectPolicy::KeepHttps)) {
         return false;
     }
     if (GetFileSizeBytes(torrentPath) < 32) {

@@ -73,16 +73,13 @@ def main() -> int:
     cache_exe: pathlib.Path = args.cache_exe
     output: pathlib.Path = args.output
 
-    if cache_exe.is_file() and cache_exe.stat().st_size >= 1024 * 1024:
-        exe_bytes = cache_exe.read_bytes()
-        print(f"Using cached {cache_exe} ({len(exe_bytes)} bytes)")
-    else:
-        print(f"Downloading aria2 {ARIA2_VERSION} ({args.arch})...")
-        zip_bytes = download_zip(spec["url"], spec["sha256"])
-        exe_bytes = extract_aria2c(zip_bytes)
-        cache_exe.parent.mkdir(parents=True, exist_ok=True)
-        cache_exe.write_bytes(exe_bytes)
-        print(f"Wrote {cache_exe} ({len(exe_bytes)} bytes)")
+    # Always from the pinned, checksum-verified zip: a cached exe has nothing to prove where it came from.
+    print(f"Downloading aria2 {ARIA2_VERSION} ({args.arch})...")
+    zip_bytes = download_zip(spec["url"], spec["sha256"])
+    exe_bytes = extract_aria2c(zip_bytes)
+    cache_exe.parent.mkdir(parents=True, exist_ok=True)
+    cache_exe.write_bytes(exe_bytes)
+    print(f"Wrote {cache_exe} ({len(exe_bytes)} bytes)")
 
     compressed = gzip_bytes(exe_bytes)
     output.parent.mkdir(parents=True, exist_ok=True)

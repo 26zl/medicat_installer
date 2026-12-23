@@ -146,7 +146,7 @@
       "update_pack_failed": "Failed to apply the additional update pack.\n\n{0}\n\nCheck logs\\update_pack.log for details.",
       "update_pack_invalid": "The selected update pack is invalid.\n\n{0}",
       "update_pack_none_found": "No update pack selected.\n\nUse Browse to choose a MediCat.USB.*.update.7z file.",
-      "update_pack_apply_confirm": "Apply the update pack to {0} without reinstalling the base archive?\n\nPack:\n{1}\n\nThis will remove and replace files listed in the pack.",
+      "update_pack_apply_confirm": "Apply the update pack to {0} without reinstalling the base archive?\n\nPack:\n{1}\n\nThis will remove and replace files listed in the pack.\n\nUpdate packs are not signed or authenticated. Apply only a pack you got from a source you trust.",
       "update_pack_apply_complete": "Update pack applied successfully to {0}.",
       "module_required": "Extraction libraries are missing from the lib/ folder.\n\nEnsure lib/ contains SevenZipSharp.dll and 7z64.dll (or 7z.dll on 32-bit).\n\nRe-download the installer or restore the lib/ folder from the repository.",
       "module_install_failed": "Failed to load extraction libraries.\n\nError: {0}\n\nEnsure the lib/ folder is complete. See lib/NOTICE.txt.",
@@ -187,7 +187,8 @@
       "archive_download_failed": "Archive download failed: {0}",
       "archive_browse_invalid": "That file does not look like a complete MediCat archive (.7z or Google Drive .zip.001-.006).",
       "telemetry_consent": "MediCat Installer can send an anonymous usage report when it starts and at the end of each install or verify: outcome, installer version, Windows build and edition, hardware class, UI language and a hash of the machine GUID. No file names, drive contents or user names are sent.\n\nSend these reports? You can change this later in %AppData%\\MedicatInstaller\\preferences.json.",
-      "upload_logs_prompt": "Upload the diagnostic log files next to the installer to the MediCat support server? They contain file paths and drive details. You will get a Diag code to paste in Discord."
+      "upload_logs_prompt": "Upload the diagnostic log files next to the installer to the MediCat support server? They contain file paths and drive details. You will get a Diag code to paste in Discord.",
+      "close_while_busy": "An operation is running. Closing now can leave the drive half-written and unusable. Close anyway?"
     },
     "ventoy_warning": {
       "title": "Ventoy Installation Warning",
@@ -251,7 +252,8 @@
       "help_gate": "Repeated failures — get help",
       "archive_browse_invalid": "Invalid Archive",
       "telemetry_consent": "Anonymous usage reports",
-      "upload_logs_prompt": "Upload diagnostic logs?"
+      "upload_logs_prompt": "Upload diagnostic logs?",
+      "close_while_busy": "Close the installer?"
     },
     "log": {
       "installer_started": "MediCat Installer v{0} Started",
@@ -338,7 +340,8 @@
       "update_pack_clear": "Borrar",
       "update_pack_apply": "Aplicar",
       "update_pack_none": "(ninguno seleccionado)",
-      "open_file_log_button": "Abrir registro de archivos",      "manual_install_button": "¿Problemas? Pruebe una instalación manual",
+      "open_file_log_button": "Abrir registro de archivos",
+      "manual_install_button": "¿Problemas? Pruebe una instalación manual",
       "credits_licenses_button": "Créditos y licencias",
       "credits_window_title": "Créditos y licencias",
       "credits_intro": "Este instalador usa herramientas de terceros. Abra cada proyecto para ver licencias y atribución.",
@@ -452,14 +455,14 @@
       "update_pack_failed": "No se pudo aplicar el paquete de actualización adicional.\n\n{0}\n\nConsulte logs\\update_pack.log.",
       "update_pack_invalid": "El paquete de actualización seleccionado no es válido.\n\n{0}",
       "update_pack_none_found": "No se ha seleccionado ningún paquete de actualización.\n\nUse Examinar para elegir un archivo MediCat.USB.*.update.7z.",
-      "update_pack_apply_confirm": "¿Aplicar el paquete de actualización a {0} sin reinstalar el archivo base?\n\nPaquete:\n{1}\n\nEsto eliminará y reemplazará los archivos listados en el paquete.",
+      "update_pack_apply_confirm": "¿Aplicar el paquete de actualización a {0} sin reinstalar el archivo base?\n\nPaquete:\n{1}\n\nEsto eliminará y reemplazará los archivos listados en el paquete.\n\nLos paquetes de actualización no están firmados ni autenticados. Aplique solo un paquete de una fuente de confianza.",
       "update_pack_apply_complete": "Paquete de actualización aplicado correctamente en {0}.",
       "module_required": "Faltan las bibliotecas de extracción en la carpeta lib/.\n\nAsegúrese de que lib/ contenga SevenZipSharp.dll y 7z64.dll (o 7z.dll en 32 bits).\n\nVuelva a descargar el instalador o restaure lib/ desde el repositorio.",
       "module_install_failed": "No se pudieron cargar las bibliotecas de extracción.\n\nError: {0}\n\nAsegúrese de que la carpeta lib/ esté completa. Vea lib/NOTICE.txt.",
       "module_install_failed_admin": "No se pudieron cargar las bibliotecas de extracción.\n\nError: {0}\n\nAsegúrese de que la carpeta lib/ esté completa y sea legible.",
       "installation_complete": "MediCat ha sido instalado exitosamente en {0}",
       "installation_error": "Ocurrió un error durante la instalación: {0}",
-      "verification_complete": "Verificación de archivos completada exitosamente. Todos los {0} archivos están intactos.",
+      "verification_complete": "Verificación de archivos completada exitosamente. {0}/{1} archivos superaron la comprobación MD5.",
       "verification_failed": "La verificación de archivos encontró {0} archivo(s) que fallaron la verificación.\n\n¿Desea intentar re-extraer los archivos faltantes del archivo?",
       "medicat_not_on_drive": "MediCat no parece estar instalado en la unidad {0}.\n\nPuntuación de presencia: {1}% ({2} de {3} archivos y carpetas de nivel superior esperados encontrados).\n\nEl instalador comprobó el diseño USB de MediCat (Start.exe, PortableApps, Programs, System y otras carpetas de nivel superior) antes de ejecutar un hash completo.\n\nEsto suele significar que seleccionó la unidad incorrecta, o que MediCat aún no se ha extraído a esta unidad.\n\nElija la unidad USB MediCat correcta, o use Instalar MediCat primero.",
       "verification_all_failed_wrong_drive": "Los {0} archivos comprobados fallaron la verificación en la unidad {1}.\n\nEsto suele significar que MediCat no está instalado en la unidad seleccionada, o que eligió la unidad incorrecta. Re-extraer del archivo no ayudará a menos que MediCat estuviera parcialmente instalado.\n\nSeleccione la unidad correcta e intente de nuevo, o ejecute Instalar MediCat si esta unidad nunca se configuró.",
@@ -490,7 +493,8 @@
       "drive_under_minimum": "La unidad {0} es demasiado pequeña. MediCat requiere al menos 30 GB de capacidad total.",
       "archive_browse_invalid": "Ese archivo no parece un archivo MediCat completo (.7z o Google Drive .zip.001-.006).",
       "telemetry_consent": "MediCat Installer puede enviar un informe de uso anónimo al iniciarse y al final de cada instalación o verificación: resultado, versión del instalador, compilación y edición de Windows, clase de hardware, idioma de la interfaz y un hash del GUID del equipo. No se envían nombres de archivo, contenido de unidades ni nombres de usuario.\n\n¿Enviar estos informes? Puede cambiarlo más tarde en %AppData%\\MedicatInstaller\\preferences.json.",
-      "upload_logs_prompt": "¿Subir los archivos de registro de diagnóstico junto al instalador al servidor de soporte de MediCat? Contienen rutas de archivos y detalles de unidades. Recibirá un código Diag para pegar en Discord."
+      "upload_logs_prompt": "¿Subir los archivos de registro de diagnóstico junto al instalador al servidor de soporte de MediCat? Contienen rutas de archivos y detalles de unidades. Recibirá un código Diag para pegar en Discord.",
+      "close_while_busy": "Hay una operación en curso. Cerrar ahora puede dejar la unidad a medio escribir e inutilizable. ¿Cerrar de todos modos?"
     },
     "ventoy_warning": {
       "title": "Advertencia de Instalación Ventoy",
@@ -554,7 +558,8 @@
       "help_gate": "Fallos repetidos — obtener ayuda",
       "archive_browse_invalid": "Archivo no válido",
       "telemetry_consent": "Informes de uso anónimos",
-      "upload_logs_prompt": "¿Subir registros de diagnóstico?"
+      "upload_logs_prompt": "¿Subir registros de diagnóstico?",
+      "close_while_busy": "¿Cerrar el instalador?"
     },
     "log": {
       "installer_started": "Instalador MediCat v{0} Iniciado",
@@ -757,14 +762,14 @@
       "update_pack_failed": "Échec de l'application du pack de mise à jour.\n\n{0}\n\nConsultez logs\\update_pack.log.",
       "update_pack_invalid": "Le pack de mise à jour sélectionné est invalide.\n\n{0}",
       "update_pack_none_found": "Aucun pack de mise à jour sélectionné.\n\nUtilisez Parcourir pour choisir un fichier MediCat.USB.*.update.7z.",
-      "update_pack_apply_confirm": "Appliquer le pack de mise à jour sur {0} sans réinstaller l'archive de base ?\n\nPack :\n{1}\n\nCela supprimera et remplacera les fichiers listés dans le pack.",
+      "update_pack_apply_confirm": "Appliquer le pack de mise à jour sur {0} sans réinstaller l'archive de base ?\n\nPack :\n{1}\n\nCela supprimera et remplacera les fichiers listés dans le pack.\n\nLes packs de mise à jour ne sont ni signés ni authentifiés. N'appliquez qu'un pack provenant d'une source de confiance.",
       "update_pack_apply_complete": "Pack de mise à jour appliqué avec succès sur {0}.",
       "module_required": "Les bibliothèques d'extraction sont absentes du dossier lib/.\n\nAssurez-vous que lib/ contient SevenZipSharp.dll et 7z64.dll (ou 7z.dll en 32 bits).\n\nRetéléchargez l'installateur ou restaurez lib/ depuis le dépôt.",
       "module_install_failed": "Échec du chargement des bibliothèques d'extraction.\n\nErreur: {0}\n\nAssurez-vous que le dossier lib/ est complet. Voir lib/NOTICE.txt.",
       "module_install_failed_admin": "Échec du chargement des bibliothèques d'extraction.\n\nErreur: {0}\n\nAssurez-vous que le dossier lib/ est complet et accessible.",
       "installation_complete": "MediCat a été installé avec succès sur {0}",
       "installation_error": "Une erreur s'est produite lors de l'installation: {0}",
-      "verification_complete": "Vérification des fichiers terminée avec succès. Tous les {0} fichiers sont intacts.",
+      "verification_complete": "Vérification des fichiers terminée avec succès. {0}/{1} fichiers ont réussi le contrôle MD5.",
       "verification_failed": "La vérification des fichiers a trouvé {0} fichier(s) qui ont échoué la vérification.\n\nSouhaitez-vous tenter de ré-extraire les fichiers manquants de l'archive?",
       "medicat_not_on_drive": "MediCat ne semble pas être installé sur le lecteur {0}.\n\nScore de présence : {1}% ({2} sur {3} fichiers et dossiers de niveau supérieur attendus trouvés).\n\nL'installateur a vérifié la disposition USB MediCat (Start.exe, PortableApps, Programs, System et autres dossiers de niveau supérieur) avant d'exécuter un hash complet.\n\nCela signifie généralement que vous avez sélectionné le mauvais lecteur, ou que MediCat n'a pas encore été extrait sur ce lecteur.\n\nChoisissez le bon lecteur USB MediCat, ou utilisez Installer MediCat d'abord.",
       "verification_all_failed_wrong_drive": "Les {0} fichiers vérifiés ont échoué la vérification sur le lecteur {1}.\n\nCela signifie généralement que MediCat n'est pas installé sur le lecteur sélectionné, ou que vous avez choisi le mauvais lecteur. Ré-extraire depuis l'archive n'aidera pas sauf si MediCat était partiellement installé.\n\nSélectionnez le bon lecteur et réessayez, ou exécutez Installer MediCat si ce lecteur n'a jamais été configuré.",
@@ -795,7 +800,8 @@
       "drive_under_minimum": "Le lecteur {0} est trop petit. MediCat nécessite au moins 30 Go de capacité totale.",
       "archive_browse_invalid": "Ce fichier ne semble pas être une archive MediCat complète (.7z ou Google Drive .zip.001-.006).",
       "telemetry_consent": "MediCat Installer peut envoyer un rapport d'utilisation anonyme au démarrage et à la fin de chaque installation ou vérification : résultat, version de l'installateur, build et édition de Windows, classe de matériel, langue de l'interface et un hachage du GUID de la machine. Aucun nom de fichier, contenu de disque ni nom d'utilisateur n'est envoyé.\n\nEnvoyer ces rapports ? Vous pourrez changer d'avis dans %AppData%\\MedicatInstaller\\preferences.json.",
-      "upload_logs_prompt": "Envoyer les fichiers journaux de diagnostic situés à côté de l'installateur au serveur de support MediCat ? Ils contiennent des chemins de fichiers et des détails sur les disques. Vous recevrez un code Diag à coller sur Discord."
+      "upload_logs_prompt": "Envoyer les fichiers journaux de diagnostic situés à côté de l'installateur au serveur de support MediCat ? Ils contiennent des chemins de fichiers et des détails sur les disques. Vous recevrez un code Diag à coller sur Discord.",
+      "close_while_busy": "Une opération est en cours. Fermer maintenant peut laisser le lecteur à moitié écrit et inutilisable. Fermer quand même ?"
     },
     "ventoy_warning": {
       "title": "Avertissement d'Installation Ventoy",
@@ -859,7 +865,8 @@
       "help_gate": "Échecs répétés — obtenir de l'aide",
       "archive_browse_invalid": "Archive invalide",
       "telemetry_consent": "Rapports d'utilisation anonymes",
-      "upload_logs_prompt": "Envoyer les journaux de diagnostic ?"
+      "upload_logs_prompt": "Envoyer les journaux de diagnostic ?",
+      "close_while_busy": "Fermer l'installateur ?"
     },
     "log": {
       "installer_started": "Installateur MediCat v{0} Démarré",
@@ -1062,14 +1069,14 @@
       "update_pack_failed": "Nie udało się zastosować pakietu aktualizacji.\n\n{0}\n\nSzczegóły w logs\\update_pack.log.",
       "update_pack_invalid": "Wybrany pakiet aktualizacji jest nieprawidłowy.\n\n{0}",
       "update_pack_none_found": "Nie wybrano pakietu aktualizacji.\n\nUżyj Przeglądaj, aby wybrać plik MediCat.USB.*.update.7z.",
-      "update_pack_apply_confirm": "Zastosować pakiet aktualizacji na {0} bez ponownej instalacji archiwum bazowego?\n\nPakiet:\n{1}\n\nSpowoduje to usunięcie i zastąpienie plików wymienionych w pakiecie.",
+      "update_pack_apply_confirm": "Zastosować pakiet aktualizacji na {0} bez ponownej instalacji archiwum bazowego?\n\nPakiet:\n{1}\n\nSpowoduje to usunięcie i zastąpienie plików wymienionych w pakiecie.\n\nPakiety aktualizacji nie są podpisane ani uwierzytelnione. Stosuj tylko pakiet z zaufanego źródła.",
       "update_pack_apply_complete": "Pakiet aktualizacji został pomyślnie zastosowany na {0}.",
       "module_required": "Brakuje bibliotek rozpakowywania w folderze lib/.\n\nUpewnij się, że lib/ zawiera SevenZipSharp.dll i 7z64.dll (lub 7z.dll w 32-bit).\n\nPobierz instalator ponownie lub przywróć folder lib/ z repozytorium.",
       "module_install_failed": "Nie udało się załadować bibliotek rozpakowywania.\n\nBłąd: {0}\n\nUpewnij się, że folder lib/ jest kompletny. Zobacz lib/NOTICE.txt.",
       "module_install_failed_admin": "Nie udało się załadować bibliotek rozpakowywania.\n\nBłąd: {0}\n\nUpewnij się, że folder lib/ jest kompletny i dostępny.",
       "installation_complete": "Program MediCat został pomyślnie zainstalowany w lokalizacji {0}",
       "installation_error": "Wystąpił błąd podczas instalacji: {0}",
-      "verification_complete": "Weryfikacja plików zakończona pomyślnie. Wszystkie {0} pliki są nienaruszone.",
+      "verification_complete": "Weryfikacja plików zakończona pomyślnie. {0}/{1} plików przeszło kontrolę MD5.",
       "verification_failed": "Weryfikacja plików wykryła {0} plików, które nie przeszły weryfikacji.\n\nCzy chcesz ponownie wyodrębnić brakujące pliki z archiwum?",
       "medicat_not_on_drive": "MediCat nie wydaje się być zainstalowany na dysku {0}.\n\nWynik obecności: {1}% (znaleziono {2} z {3} oczekiwanych plików i folderów najwyższego poziomu).\n\nInstalator sprawdził układ USB MediCat (Start.exe, PortableApps, Programs, System i inne foldery najwyższego poziomu) przed pełnym hashem.\n\nZwykle oznacza to, że wybrano niewłaściwy dysk lub MediCat nie został jeszcze rozpakowany na ten dysk.\n\nWybierz właściwy dysk USB MediCat lub najpierw użyj opcji Zainstaluj MediCat.",
       "verification_all_failed_wrong_drive": "Wszystkie {0} sprawdzone pliki nie przeszły weryfikacji na dysku {1}.\n\nZwykle oznacza to, że MediCat nie jest zainstalowany na wybranym dysku lub wybrano niewłaściwy dysk. Ponowne rozpakowanie z archiwum nie pomoże, chyba że MediCat był częściowo zainstalowany.\n\nWybierz właściwy dysk i spróbuj ponownie, lub uruchom Zainstaluj MediCat, jeśli ten dysk nigdy nie był konfigurowany.",
@@ -1100,7 +1107,8 @@
       "drive_under_minimum": "Dysk {0} jest za mały. MediCat wymaga co najmniej 30 GB całkowitej pojemności.",
       "archive_browse_invalid": "Ten plik nie wygląda na kompletne archiwum MediCat (.7z lub Google Drive .zip.001-.006).",
       "telemetry_consent": "MediCat Installer może wysyłać anonimowy raport użycia przy uruchomieniu i po każdej instalacji lub weryfikacji: wynik, wersję instalatora, kompilację i edycję Windows, klasę sprzętu, język interfejsu oraz skrót GUID komputera. Nie są wysyłane nazwy plików, zawartość dysków ani nazwy użytkowników.\n\nWysyłać te raporty? Możesz to później zmienić w %AppData%\\MedicatInstaller\\preferences.json.",
-      "upload_logs_prompt": "Przesłać pliki dziennika diagnostycznego znajdujące się obok instalatora na serwer wsparcia MediCat? Zawierają ścieżki plików i szczegóły dysków. Otrzymasz kod Diag do wklejenia na Discordzie."
+      "upload_logs_prompt": "Przesłać pliki dziennika diagnostycznego znajdujące się obok instalatora na serwer wsparcia MediCat? Zawierają ścieżki plików i szczegóły dysków. Otrzymasz kod Diag do wklejenia na Discordzie.",
+      "close_while_busy": "Operacja jest w toku. Zamknięcie teraz może zostawić dysk w połowie zapisany i bezużyteczny. Zamknąć mimo to?"
     },
     "ventoy_warning": {
       "title": "Ostrzeżenie dotyczące instalacji Ventoy",
@@ -1164,7 +1172,8 @@
       "help_gate": "Powtarzające się błędy — uzyskaj pomoc",
       "archive_browse_invalid": "Nieprawidłowe archiwum",
       "telemetry_consent": "Anonimowe raporty użycia",
-      "upload_logs_prompt": "Przesłać dzienniki diagnostyczne?"
+      "upload_logs_prompt": "Przesłać dzienniki diagnostyczne?",
+      "close_while_busy": "Zamknąć instalator?"
     },
     "log": {
       "installer_started": "Uruchomiono instalator MediCat v{0}",
@@ -1366,7 +1375,7 @@
       "update_pack_failed": "Ek güncelleme paketi uygulanamadı.\n\n{0}\n\nAyrıntılar için logs\\update_pack.log dosyasına bakın.",
       "update_pack_invalid": "Seçilen güncelleme paketi geçersiz.\n\n{0}",
       "update_pack_none_found": "Güncelleme paketi seçilmedi.\n\nMediCat.USB.*.update.7z dosyasını Gözat ile seçin.",
-      "update_pack_apply_confirm": "Temel arşivi yeniden kurmadan güncelleme paketini {0} sürücüsüne uygula?\n\nPaket:\n{1}\n\nBu, pakette listelenen dosyaları kaldırır ve değiştirir.",
+      "update_pack_apply_confirm": "Temel arşivi yeniden kurmadan güncelleme paketini {0} sürücüsüne uygula?\n\nPaket:\n{1}\n\nBu, pakette listelenen dosyaları kaldırır ve değiştirir.\n\nGüncelleme paketleri imzalı veya doğrulanmış değildir. Yalnızca güvendiğiniz bir kaynaktan aldığınız paketi uygulayın.",
       "update_pack_apply_complete": "Güncelleme paketi {0} sürücüsüne başarıyla uygulandı.",
       "module_required": "lib/ klasöründe çıkarma kitaplıkları eksik.\n\nlib/ klasörünün SevenZipSharp.dll ve 7z64.dll (veya 32-bit için 7z.dll) içerdiğinden emin olun.\n\nKurulumcuyu tekrar indirin veya lib/ klasörünü depodan geri yükleyin.",
       "module_install_failed": "Çıkarma kitaplıkları yüklenemedi.\n\nHata: {0}\n\nlib/ klasörünün eksiksiz olduğundan emin olun. Bkz. lib/NOTICE.txt.",
@@ -1407,7 +1416,8 @@
       "archive_download_failed": "Arşiv indirilemedi: {0}",
       "archive_browse_invalid": "Bu dosya eksiksiz bir MediCat arşivi gibi görünmüyor (.7z veya Google Drive .zip.001-.006).",
       "telemetry_consent": "MediCat Installer başlangıçta ve her kurulum veya doğrulamanın sonunda anonim bir kullanım raporu gönderebilir: sonuç, yükleyici sürümü, Windows derlemesi ve sürümü, donanım sınıfı, arayüz dili ve makine GUID'sinin karması. Dosya adları, sürücü içerikleri veya kullanıcı adları gönderilmez.\n\nBu raporlar gönderilsin mi? Bunu daha sonra %AppData%\\MedicatInstaller\\preferences.json dosyasından değiştirebilirsiniz.",
-      "upload_logs_prompt": "Yükleyicinin yanındaki tanı günlük dosyaları MediCat destek sunucusuna yüklensin mi? Dosya yolları ve sürücü ayrıntıları içerirler. Discord'a yapıştırmak için bir Diag kodu alacaksınız."
+      "upload_logs_prompt": "Yükleyicinin yanındaki tanı günlük dosyaları MediCat destek sunucusuna yüklensin mi? Dosya yolları ve sürücü ayrıntıları içerirler. Discord'a yapıştırmak için bir Diag kodu alacaksınız.",
+      "close_while_busy": "Bir işlem sürüyor. Şimdi kapatmak sürücüyü yarım yazılmış ve kullanılamaz bırakabilir. Yine de kapatılsın mı?"
     },
     "ventoy_warning": {
       "title": "Ventoy Kurulum Uyarısı",
@@ -1471,7 +1481,8 @@
       "help_gate": "Tekrarlayan hatalar — yardım alın",
       "archive_browse_invalid": "Geçersiz arşiv",
       "telemetry_consent": "Anonim kullanım raporları",
-      "upload_logs_prompt": "Tanı günlükleri yüklensin mi?"
+      "upload_logs_prompt": "Tanı günlükleri yüklensin mi?",
+      "close_while_busy": "Yükleyici kapatılsın mı?"
     },
     "log": {
       "installer_started": "MediCat Kurulumcu v{0} Başlatıldı",

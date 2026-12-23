@@ -86,7 +86,7 @@ Defaults depend on whether Ventoy is already on the drive (`TestVentoyInstalled`
 | `/format` / `/noformat` | Format checkbox | forced on; `/noformat` exits **2** | off unless `/format` |
 | `/ventoy` / `/noventoy` | Install / Update Ventoy | forced on (`VTOYCLI /I`); `/noventoy` exits **2** | off unless `/ventoy` (`VTOYCLI /U`, or `/I` together with `/format`) |
 | `/gpt` / `/nogpt` | Advanced: GPT | MBR | MBR |
-| `/secureboot` / `/nosb` | Advanced: Secure Boot | on | on |
+| `/secureboot` / `/nosb` (alias `/nosecureboot`) | Advanced: Secure Boot | on | on |
 | `/ventoy-version:1.1.12` | Pin Ventoy version | latest | latest |
 
 A pinned version that cannot be downloaded fails the run with exit **1**.
@@ -105,7 +105,7 @@ A pinned version that cannot be downloaded fails the run with exit **1**.
 |------|-------|-------------|
 | `/yes` | `/y`, `--yes` | Accept the wipe confirmation and the Ventoy warning (**destructive**) and run the re-extract without asking |
 | `/quiet` | `/q`, `--quiet` | No message boxes; only errors are mirrored to the console. `/install` with `/quiet` needs `/yes` (exit **2** otherwise) |
-| `/telemetry` / `/no-telemetry` | `--telemetry`, `--no-telemetry` | Send or skip the anonymous session report for this run. Without either flag a headless run follows the answer saved by the GUI, and sends nothing when none is saved |
+| `/telemetry` / `/no-telemetry` (alias `/notelemetry`; also blocks the failure-log upload) | `--telemetry`, `--no-telemetry` | Send or skip the anonymous session report for this run. Without either flag a headless run follows the answer saved by the GUI, and sends nothing when none is saved |
 | `/upload-logs` | `--upload-logs` | Allow the failure-log upload after a failed headless run (logs contain paths and drive details) |
 
 Builds without an ingest token, such as every CI build of this repository, never send anything ([SUPPORT_UPLOAD.md](SUPPORT_UPLOAD.md)).

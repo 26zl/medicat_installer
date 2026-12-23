@@ -62,6 +62,8 @@ Offered only when an install or verify failed with a message (not on cancel), th
 
 The files are zipped with the bundled `7za.exe` under `%TEMP%\MedicatInstaller\<pid>\` and posted as multipart form data (`bundle`, `session_id`, `manifest`) to `MEDICAT_UPLOADS_URL`, default `https://telemetry.medicatusb.com/v1/support/uploads`, with the same signature headers. The server answers with a keyword such as `MEDICAT-A7X9K2`; the failure dialog shows it as the **Diag code** with a copy button for Discord. The zip and the staging folder are deleted afterwards.
 
+Before zipping, the profile folder, the user name and the computer name are replaced by `<profile>`, `<user>` and `<computer>` in the staged copies. `/no-telemetry` stops the failure-log upload as well, and so does `"failure_log_auto_upload_enabled": false`.
+
 The log files contain file paths, drive letters and tool output. The debug log no longer records the computer or user name. Executables, archives, the Ventoy package and the contents of the stick are never included. Retention and rate limits are the server's: 30 days, 5 uploads per hour per IP ([`SUPPORT_SERVER.md`](SUPPORT_SERVER.md)).
 
 ## Build configuration
