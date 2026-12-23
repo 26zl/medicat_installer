@@ -27,7 +27,7 @@ On the first GUI start of a build with an ingest token, `EnsureTelemetryConsent`
 
 ## Tier A: session report
 
-`SubmitLaunchSessionReport` runs right after start, `SubmitSessionReport` when an install or verify ends. The GUI posts from a background thread; headless runs post before exiting. Target: `MEDICAT_SESSIONS_URL`, default `https://telemetry.medicatusb.com/v1/sessions`, with `Authorization: Bearer <ingest token>`. Failures (401, 503, network) go to `medicat_installer.log` only; nothing is retried or shown.
+`SubmitLaunchSessionReport` runs right after start, `SubmitSessionReport` when an install or verify ends. The GUI posts from a background thread; headless runs post before exiting. Target: `MEDICAT_SESSIONS_URL`, default `https://telemetry.medicatusb.com/v1/sessions`, signed with the ingest secret (`X-Medicat-Timestamp` and `X-Medicat-Signature`, see [`api.md`](api.md)); the secret itself is never sent. Failures (401, 503, network) go to `medicat_installer.log` only; nothing is retried or shown.
 
 `BuildSessionReportJson` sends:
 
@@ -60,7 +60,7 @@ Offered only when an install or verify failed with a message (not on cancel), th
 | `aria.log` | aria2c HTTP or torrent download |
 | `support_manifest.json` | Generated at upload time: `session_id`, `client`, `operation`, `installer_version`, `installer_build`, `ui_language`, `error_title`, `error_detail`, `files_included` |
 
-The files are zipped with the bundled `7za.exe` under `%TEMP%\MedicatInstaller\<pid>\` and posted as multipart form data (`bundle`, `session_id`, `manifest`) to `MEDICAT_UPLOADS_URL`, default `https://telemetry.medicatusb.com/v1/support/uploads`, with the same bearer token. The server answers with a keyword such as `MEDICAT-A7X9K2`; the failure dialog shows it as the **Diag code** with a copy button for Discord. The zip and the staging folder are deleted afterwards.
+The files are zipped with the bundled `7za.exe` under `%TEMP%\MedicatInstaller\<pid>\` and posted as multipart form data (`bundle`, `session_id`, `manifest`) to `MEDICAT_UPLOADS_URL`, default `https://telemetry.medicatusb.com/v1/support/uploads`, with the same signature headers. The server answers with a keyword such as `MEDICAT-A7X9K2`; the failure dialog shows it as the **Diag code** with a copy button for Discord. The zip and the staging folder are deleted afterwards.
 
 The log files contain file paths, drive letters and tool output. The debug log no longer records the computer or user name. Executables, archives, the Ventoy package and the contents of the stick are never included. Retention and rate limits are the server's: 30 days, 5 uploads per hour per IP ([`SUPPORT_SERVER.md`](SUPPORT_SERVER.md)).
 
