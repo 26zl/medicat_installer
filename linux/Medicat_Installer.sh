@@ -755,15 +755,31 @@ function dependenciesHandler() {
 	fi
 }
 
-# Fetch a URL to stdout with wget or curl (small files only: API JSON, manifest).
+# Fetch a URL to stdout (small files only: API JSON, checksum lists, manifest). https only, also across
+# redirects: curl enforces that itself; wget's --https-only applies to recursive mode only, so wget
+# follows redirects here by hand and refuses a hop that is not https.
 function fetchText() {
-	if command -v wget >/dev/null 2>&1; then
-		# Metadata (checksum lists, API JSON) must not be fetched over a redirect to plain HTTP.
-		local -a httpsOnly=()
-		wget --help 2>&1 | grep -q -- '--https-only' && httpsOnly=(--https-only)
-		wget -q "${httpsOnly[@]}" -O - -- "$1"
-	elif command -v curl >/dev/null 2>&1; then
+	if command -v curl >/dev/null 2>&1; then
 		curl -fsSL --proto '=https' --proto-redir '=https' -- "$1"
+	elif command -v wget >/dev/null 2>&1; then
+		local url="$1" hdr loc
+		hdr=$(mktemp) || return 1
+		for _ in 1 2 3 4 5; do
+			if [[ "$url" != https://* ]]; then
+				rm -f "$hdr"
+				return 1
+			fi
+			if wget -q -S --max-redirect=0 -O - -- "$url" 2>"$hdr"; then
+				rm -f "$hdr"
+				return 0
+			fi
+			loc=$(awk 'tolower($1) == "location:" { print $2 }' "$hdr" | tail -n 1 | tr -d '\r')
+			[[ -n "$loc" ]] || break
+			[[ "$loc" == /* ]] && loc="${url%%://*}://$(printf '%s' "${url#*://}" | cut -d/ -f1)$loc"
+			url="$loc"
+		done
+		rm -f "$hdr"
+		return 1
 	else
 		return 1
 	fi
@@ -780,7 +796,7 @@ function fetchFile() {
 	elif command -v wget >/dev/null 2>&1; then
 		wget -c -O "$dir/$name" -- "$url"
 	elif command -v curl >/dev/null 2>&1; then
-		curl -L -C - -o "$dir/$name" -- "$url"
+		curl -L --proto '=https' --proto-redir '=https' -C - -o "$dir/$name" -- "$url"
 	else
 		colEcho $redB "ERROR: aria2c, wget or curl is required to download $name"
 		return 1
@@ -1114,7 +1130,8 @@ function downloadMedicatHttp() {
 # Download MediCat via BitTorrent (aria2c).
 function downloadMedicatTorrent() {
 	colEcho $cyanB "\nStarting MediCat download via BitTorrent..."
-	if ! fetchFile "$MedicatTorrentUrl" "." "medicat.torrent"; then
+	if ! fetchText "$MedicatTorrentUrl" > medicat.torrent || [[ ! -s medicat.torrent ]]; then
+		rm -f medicat.torrent
 		colEcho $redB "ERROR: Failed to download torrent file from:$whiteB $MedicatTorrentUrl"
 		return 1
 	fi

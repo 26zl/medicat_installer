@@ -6,7 +6,7 @@ All notable changes to `Medicat_Installer.sh` (now `linux/` on `main`).
 
 - Before the wipe, re-read the chosen disk's size, serial, WWN, model and partition-table id and refuse if it differs from what was selected (a replugged or swapped stick can take over a `/dev/sdX` name). Refuse when the archive, work directory or current directory live on the disk being erased. Ask for the typed `CONFIRM` (or `--allow-fixed` unattended) for disks over 1 TB and for RAID, LVM or ZFS members, and print the disk's partitions before the final question.
 - On Ctrl+C, TERM or a closed terminal, sync and unmount the MedicatUSB mountpoint and exit 4. Report a failed unmount instead of printing nothing.
-- Fetch checksum lists and API JSON over HTTPS only (no redirect to plain HTTP).
+- Fetch checksum lists, API JSON, the manifest and the `.torrent` over HTTPS only (no redirect to plain HTTP): curl uses `--proto-redir`, wget follows the hops itself because its `--https-only` applies to recursive mode only (tested in the smoke test).
 - Sourcing the script only defines its functions; the smoke test uses this to check the disk-safety helpers against fake `lsblk`/`findmnt`.
 
 ## 0026

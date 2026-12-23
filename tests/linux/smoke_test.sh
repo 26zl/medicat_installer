@@ -132,6 +132,29 @@ safety 'AssumeYes=true; AllowFixed=false; requireTypedConfirm' > /dev/null; chec
 safety 'AllowFixed=true; requireTypedConfirm' > /dev/null; check "$?" "0" "--allow-fixed passes the typed confirmation"
 safety 'MountedByUs=false; onInterrupt INT' > /dev/null; check "$?" "4" "an interrupt exits with the cancelled code"
 
+# fetchText over wget must refuse a redirect to plain HTTP (wget's own --https-only is recursive-only).
+# A fake wget answers like wget --max-redirect=0 -S does: a Location header on stderr, exit 8.
+cat > "$fakebin/wget" <<'FAKE'
+#!/usr/bin/env bash
+url="${*: -1}"
+case "$url" in
+	https://h.test/to-http) echo "  Location: http://h.test/plain" >&2; exit 8 ;;
+	https://h.test/rel) echo "  Location: /final" >&2; exit 8 ;;
+	https://h.test/loop) echo "  Location: https://h.test/loop" >&2; exit 8 ;;
+	https://h.test/final) echo BODY; exit 0 ;;
+	*) echo "unexpected $url" >&2; exit 1 ;;
+esac
+FAKE
+chmod +x "$fakebin/wget"
+nocurl() {
+	safety 'command() { [[ "$2" == curl ]] && return 1; builtin command "$@"; }; '"$1"
+}
+nocurl 'fetchText https://h.test/to-http' > /dev/null; check "$?" "1" "wget fetchText refuses a redirect to http"
+[[ "$(nocurl 'fetchText https://h.test/rel')" == "BODY" ]] && rc=0 || rc=1; check "$rc" "0" "wget fetchText follows a relative https redirect"
+nocurl 'fetchText https://h.test/loop' > /dev/null; check "$?" "1" "wget fetchText gives up on a redirect loop"
+nocurl 'fetchText http://h.test/final' > /dev/null; check "$?" "1" "wget fetchText refuses a plain http URL"
+safety 'fetchText http://127.0.0.1:9/x' > /dev/null 2>&1; check "$?" "1" "fetchText refuses a plain http URL"
+
 if [[ "${MEDICAT_TEST_NETWORK:-1}" == "1" ]]; then
 	bash "$script" --extras memtest86plus --path "$fixture" --yes --work-dir "$wd" > "$work/extras.txt" 2>&1
 	check "$?" "0" "extras download exits 0"
