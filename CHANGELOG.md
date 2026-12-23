@@ -8,6 +8,8 @@ Versioned releases are `vX.Y.Z` tags on `main`; CI publishes each on the [Releas
 
 ### Fixed
 
+- Linux installer: the disk is re-identified (size, serial, model) right before it is wiped, archives stored on the target disk are refused, very large disks and RAID/LVM/ZFS members need the typed `CONFIRM`, and Ctrl+C unmounts the stick (script 0027).
+- Ingest docs describe the HMAC request signature that upstream commit 015eb04 introduced; the commit itself is merged.
 - Linux installer: verification no longer reports "All files verified OK" when `md5sum` never checked the files (a manifest without checksum lines, an unreadable list, a read-only mount). `--verify` exits 1 in that case, and `--install` exits 1 instead of 0 when the manifest could not be resolved or checked.
 - Linux installer: `--verify` and the repair step list files whose names contain spaces or an apostrophe again when `md5sum` is a recent coreutils that quotes them in its output (they were reported as failed but never re-extracted; 102 lines of the MediCat manifest name such files).
 - Linux installer: a disk that holds `/`, `/boot`, `/home`, `/usr`, `/var`, `/etc`, `/nix` or swap is refused, also over USB and with `--allow-fixed`; the check runs at selection and again right before Ventoy writes.

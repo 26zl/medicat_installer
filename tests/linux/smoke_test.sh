@@ -83,6 +83,55 @@ bash "$script" --verify --path "$fixture" --manifest "$work/empty.md5" --yes --w
 check "$?" "1" "verify with a manifest that has no checksum lines exits 1"
 [[ ! -e "$fixture/failed_files.txt" ]]; check "$?" "0" "no failed_files.txt is left after an aborted verify"
 
+# Disk-safety helpers: source the script with fake lsblk/findmnt on PATH, so no device is touched.
+fakebin="$work/fakebin"
+mkdir -p "$fakebin"
+cat > "$fakebin/lsblk" <<'FAKE'
+#!/usr/bin/env bash
+case "$*" in
+	*-snro*) cat "$FAKE_ANCESTORS" ;;
+	*-ndbP*) cat "$FAKE_ID" ;;
+	*"-nro FSTYPE"*) cat "$FAKE_FSTYPES" ;;
+esac
+FAKE
+cat > "$fakebin/findmnt" <<'FAKE'
+#!/usr/bin/env bash
+echo "$FAKE_SOURCE"
+FAKE
+chmod +x "$fakebin/lsblk" "$fakebin/findmnt"
+printf 'SIZE="32000000000" SERIAL="AAA" WWN="" VENDOR="X" MODEL="Stick" PTUUID="1"\n' > "$work/id_a"
+printf 'SIZE="32000000000" SERIAL="BBB" WWN="" VENDOR="X" MODEL="Stick" PTUUID="1"\n' > "$work/id_b"
+printf 'sdb1\nsdb\n' > "$work/ancestors"
+printf 'ntfs\n' > "$work/fs_plain"
+printf 'ntfs\nzfs_member\n' > "$work/fs_zfs"
+
+safety() {
+	(
+		export PATH="$fakebin:$PATH" FAKE_ANCESTORS="$work/ancestors" FAKE_FSTYPES="$work/fs_plain" FAKE_ID="$work/id_a" \
+			FAKE_SOURCE="/dev/sdb1[/vol]"
+		# shellcheck source=/dev/null
+		source "$script"
+		isBlockDevice() { return 0; }
+		# shellcheck disable=SC2034  # read by the sourced script
+		WorkDir="$work"
+		eval "$1"
+	) 2>&1
+}
+
+[[ "$(safety 'diskFingerprint /dev/sdb')" == "$(safety 'diskFingerprint /dev/sdb')" ]]; check "$?" "0" "disk fingerprint is stable"
+fpA=$(safety 'diskFingerprint /dev/sdb')
+fpB=$(safety 'FAKE_ID=$work/id_b; diskFingerprint /dev/sdb')
+[[ -n "$fpA" && "$fpA" != "$fpB" ]]; check "$?" "0" "disk fingerprint changes when the serial changes"
+safety 'pathIsOnDisk /somewhere /dev/sdb' > /dev/null; check "$?" "0" "a path on a partition of the disk is detected (btrfs-style source)"
+safety 'pathIsOnDisk /somewhere /dev/sdc' > /dev/null; check "$?" "1" "a path on another disk is not flagged"
+safety 'diskIsPoolMember /dev/sdb' > /dev/null; check "$?" "1" "a plain NTFS disk is not a pool member"
+safety 'export FAKE_FSTYPES=$work/fs_zfs; diskIsPoolMember /dev/sdb' > /dev/null; check "$?" "0" "a ZFS member is detected"
+safety 'drive=/dev/sdb; driveFingerprint=$(cat $work/id_b); installVentoy' > "$work/swap.txt"; check "$?" "1" "installVentoy refuses a disk that changed after it was chosen"
+grep -q "Nothing was erased" "$work/swap.txt"; check "$?" "0" "the refusal says nothing was erased"
+safety 'AssumeYes=true; AllowFixed=false; requireTypedConfirm' > /dev/null; check "$?" "4" "an unattended wipe of a flagged disk needs --allow-fixed"
+safety 'AllowFixed=true; requireTypedConfirm' > /dev/null; check "$?" "0" "--allow-fixed passes the typed confirmation"
+safety 'MountedByUs=false; onInterrupt INT' > /dev/null; check "$?" "4" "an interrupt exits with the cancelled code"
+
 if [[ "${MEDICAT_TEST_NETWORK:-1}" == "1" ]]; then
 	bash "$script" --extras memtest86plus --path "$fixture" --yes --work-dir "$wd" > "$work/extras.txt" 2>&1
 	check "$?" "0" "extras download exits 0"
