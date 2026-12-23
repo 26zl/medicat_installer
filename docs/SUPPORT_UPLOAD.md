@@ -60,7 +60,7 @@ Offered only when an install or verify failed with a message (not on cancel), th
 | `aria.log` | aria2c HTTP or torrent download |
 | `support_manifest.json` | Generated at upload time: `session_id`, `client`, `operation`, `installer_version`, `installer_build`, `ui_language`, `error_title`, `error_detail`, `files_included` |
 
-The files are zipped with the bundled `7za.exe` under `%TEMP%\MedicatInstaller\<pid>\` and posted as multipart form data (`bundle`, `session_id`, `manifest`) to `MEDICAT_UPLOADS_URL`, default `https://telemetry.medicatusb.com/v1/support/uploads`, with the same signature headers. The server answers with a keyword such as `MEDICAT-A7X9K2`; the failure dialog shows it as the **Diag code** with a copy button for Discord. The zip and the staging folder are deleted afterwards.
+The files are zipped with the bundled `7za.exe` in the installer's protected tool folder (a random `%SystemRoot%\Temp\MedicatInstaller-<pid>-<random>` folder that only SYSTEM and Administrators can write to) and posted as multipart form data (`bundle`, `session_id`, `manifest`) to `MEDICAT_UPLOADS_URL`, default `https://telemetry.medicatusb.com/v1/support/uploads`, with the same signature headers. The server answers with a keyword such as `MEDICAT-A7X9K2`; the failure dialog shows it as the **Diag code** with a copy button for Discord. The zip and the staging folder are deleted afterwards.
 
 Before zipping, the profile folder, the user name and the computer name are replaced by `<profile>`, `<user>` and `<computer>` in the staged copies. `/no-telemetry` stops the failure-log upload as well, and so does `"failure_log_auto_upload_enabled": false`.
 

@@ -35,8 +35,8 @@ Internet would **not** be required for Ventoy. The MediCat archive remains separ
 
 1. Resolve target version (latest from GitHub, pin, or offline cache).
 2. Download `ventoy-{version}-windows.zip` if missing (~16 MB for v1.1.12).
-3. Extract with bundled `7za` to `{exeDir}/ventoy-{version}/`, rename to `Ventoy2Disk/`.
-4. Run `Ventoy2Disk.exe` with working directory `{exeDir}/Ventoy2Disk/`.
+3. Copy the zip into the protected tool folder, check it against the release `sha256.txt`, extract it there with bundled `7za` and rename to `Ventoy2Disk/`.
+4. Run `Ventoy2Disk.exe` from that folder (a Ventoy2Disk folder beside the exe is not used).
 
 Ventoy is **not** embedded in the exe today — only a small `ventoy_versions.txt` list is bundled for the advanced version combo.
 
