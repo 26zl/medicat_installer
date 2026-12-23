@@ -226,10 +226,11 @@ bool EnsureParentDirectory(const std::wstring& filePath) {
 }
 
 // Logs hold the profile path, the user name and the computer name; none of them should leave the machine.
-void RedactStagedFile(const std::wstring& path) {
+// Returns false when the copy could not be cleaned, and it must then not be uploaded.
+bool RedactStagedFile(const std::wstring& path) {
     std::ifstream in(path.c_str(), std::ios::binary);
     if (!in) {
-        return;
+        return false;
     }
     std::string content((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     in.close();
@@ -247,6 +248,8 @@ void RedactStagedFile(const std::wstring& path) {
                                    haveComputer ? WideToUtf8(computerName) : "", haveUser ? WideToUtf8(userName) : "");
     std::ofstream out(path.c_str(), std::ios::binary | std::ios::trunc);
     out.write(content.data(), static_cast<std::streamsize>(content.size()));
+    out.close();
+    return out.good();
 }
 
 bool StageSupportLogFiles(const std::wstring& installerRoot, const std::vector<std::wstring>& logFiles,
@@ -277,7 +280,10 @@ bool StageSupportLogFiles(const std::wstring& installerRoot, const std::vector<s
         if (!CopyFileShared(sourcePath, destinationPath)) {
             continue;
         }
-        RedactStagedFile(destinationPath);
+        if (!RedactStagedFile(destinationPath)) {
+            DeleteFileW(destinationPath.c_str());
+            continue;
+        }
         stagedFiles.push_back(name);
     }
 

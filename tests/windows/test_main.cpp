@@ -161,6 +161,31 @@ void TestProtectedDrives() {
     }
 }
 
+void TestDiskIdentity() {
+    medicat::DriveInfo stick;
+    stick.letter = L"E:";
+    stick.totalBytes = 31000000000ULL;
+    stick.diskId = L"1|AAA|Vendor|Stick|32000000000;";
+    const std::vector<medicat::DriveInfo> before = {stick};
+
+    medicat::DriveInfo now = stick;
+    now.totalBytes -= 32ULL * 1024 * 1024;
+    Check(!medicat::IsAnotherDisk(before, now), "a stick the installer has just partitioned is still the same disk");
+    now.diskId = L"1|BBB|Vendor|Stick|32000000000;";
+    Check(medicat::IsAnotherDisk(before, now), "another stick under the same letter is noticed");
+    now.diskId.clear();
+    Check(medicat::IsAnotherDisk(before, now), "a disk that can no longer be identified is not kept");
+    now.letter = L"F:";
+    Check(!medicat::IsAnotherDisk(before, now), "a letter that was not listed before is not a swap");
+
+    const std::wstring disk = medicat::DiskFingerprint(L"C:");
+    const uint64_t volumeBytes = medicat::GetDriveTotalBytes(L"C:");
+    Check(!disk.empty() && disk == medicat::DiskFingerprint(L"C:"), "the disk behind C: has a stable identity");
+    Check(medicat::DriveFingerprint(L"C:") == disk + std::to_wstring(volumeBytes),
+          "the check before a wipe also covers the volume size");
+    Check(medicat::GetDriveDeviceInfo(L"C:").sizeBytes >= volumeBytes, "a disk is at least as large as its volume");
+}
+
 void TestSupportHelpers() {
     using medicat::ParseJsonBoolPreference;
     using medicat::RedactSupportLogText;
@@ -445,6 +470,11 @@ void TestReleaseTable() {
     medicat::MediCatArchiveInfo bad = medicat::InspectMediCatArchive(abc, pinned);
     Check(!medicat::VerifyMediCatArchiveMd5(bad, pinned, error), "a matching MD5 with a wrong SHA-256 is rejected");
     Check(bad.state == medicat::MediCatArchiveState::HashMismatch, "a wrong SHA-256 is reported as a hash mismatch");
+    std::wstring message;
+    std::wstring title;
+    Check(!medicat::IsMediCatArchiveReadyForInstall(abc, pinned, message, title) &&
+              message.find(L"SHA-256") != std::wstring::npos,
+          "the message names SHA-256 when only that differs");
 
     {
         medicat::ArchiveLock lock;
@@ -478,6 +508,7 @@ int main() {
     TestExtrasCatalog();
     TestFileHashing();
     TestProtectedDrives();
+    TestDiskIdentity();
     TestSupportHelpers();
     TestPresenceCheck();
     TestUpdatePackInfo();

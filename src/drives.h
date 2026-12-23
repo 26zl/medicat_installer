@@ -15,6 +15,7 @@ struct DriveInfo {
     uint64_t totalBytes = 0;
     uint64_t freeBytes = 0;
     std::wstring display;
+    std::wstring diskId;   // DiskFingerprint(): the disk itself, unchanged by a format or a new partition table
 };
 
 struct DriveIdentity {
@@ -35,6 +36,7 @@ struct DiskDeviceInfo {
     std::wstring friendlyName;  // SetupAPI SPDRP_FRIENDLYNAME
     std::wstring usbVid;        // 4-digit hex, e.g. 0781
     std::wstring usbPid;        // 4-digit hex
+    uint64_t sizeBytes = 0;     // the whole disk, not a volume
     bool removableMedia = false;
     bool valid = false;
 };
@@ -51,9 +53,13 @@ std::wstring ProtectedDriveLettersForPaths(const std::wstring& windowsDirectory,
 // True when driveLetter ("e", "E:" or "E:\") is one of the protected drives.
 bool IsProtectedDrive(const std::wstring& driveLetter);
 
-// What identifies the disk behind a drive letter right now (disk numbers, hardware serial, vendor, product,
-// volume size). Empty when it cannot be read. Compared before a destructive step to catch a swapped stick.
+// The physical disk behind a drive letter right now (disk number, hardware serial, vendor, product, disk size).
+// Empty when it cannot be read.
+std::wstring DiskFingerprint(const std::wstring& driveLetter);
+// DiskFingerprint() plus the volume size. Compared before a destructive step to catch a swapped stick.
 std::wstring DriveFingerprint(const std::wstring& driveLetter);
+// True when the letter of `now` stood for another physical disk in the list `before`.
+bool IsAnotherDisk(const std::vector<DriveInfo>& before, const DriveInfo& now);
 
 // USB + mounted VHD/VHDX drives, never a protected drive. Set includeAllDrives for fixed disks too.
 std::vector<DriveInfo> ListTargetDrives(bool includeAllDrives = false);

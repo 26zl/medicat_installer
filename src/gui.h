@@ -87,7 +87,6 @@ struct DriveListPayload {
     std::vector<DriveInfo> drives;
     std::vector<std::wstring> lettersBefore;
     std::wstring selectedBefore;
-    std::wstring previous;
     bool fromDeviceChange = false;
     uint64_t generation = 0;
 };

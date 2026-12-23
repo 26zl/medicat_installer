@@ -5707,16 +5707,6 @@ void Gui::RequestDriveRefresh(const bool fromDeviceChange) {
         selectedBefore = SelectedDrive();
     }
 
-    std::wstring previous;
-    const int previousIdx = static_cast<int>(SendMessageW(driveCombo_, CB_GETCURSEL, 0, 0));
-    if (previousIdx >= 0) {
-        const auto* letter =
-            reinterpret_cast<std::wstring*>(SendMessageW(driveCombo_, CB_GETITEMDATA, previousIdx, 0));
-        if (letter) {
-            previous = *letter;
-        }
-    }
-
     const bool showAll = ShowAllDrivesChecked();
     const uint64_t generation = ++driveListGeneration_;
     const HWND hwnd = hwnd_;
@@ -5725,12 +5715,11 @@ void Gui::RequestDriveRefresh(const bool fromDeviceChange) {
     driveRefreshInFlight_.store(true, std::memory_order_release);
 
     std::thread([hwnd, showAll, fromDeviceChange, lettersBefore = std::move(lettersBefore),
-                 selectedBefore = std::move(selectedBefore), previous = std::move(previous), generation]() {
+                 selectedBefore = std::move(selectedBefore), generation]() {
         auto* payload = new DriveListPayload{};
         payload->drives = ListTargetDrives(showAll);
         payload->lettersBefore = std::move(lettersBefore);
         payload->selectedBefore = std::move(selectedBefore);
-        payload->previous = std::move(previous);
         payload->fromDeviceChange = fromDeviceChange;
         payload->generation = generation;
         PostMessageW(hwnd, WM_MEDICAT_DRIVE_LIST, 0, reinterpret_cast<LPARAM>(payload));
@@ -5776,10 +5765,8 @@ void Gui::ApplyDriveList(DriveListPayload* payload) {
         const int idx = static_cast<int>(SendMessageW(driveCombo_, CB_GETCOUNT, 0, 0)) - 1;
         SendMessageW(driveCombo_, CB_SETITEMDATA, idx, reinterpret_cast<LPARAM>(new std::wstring(d.letter)));
         if (!previous.empty() && d.letter == previous) {
-            // Same letter but another size: the stick was swapped, so do not keep it selected.
-            const auto before = std::find_if(lastDrives_.begin(), lastDrives_.end(),
-                                             [&](const DriveInfo& old) { return old.letter == previous; });
-            if (before != lastDrives_.end() && before->totalBytes != d.totalBytes) {
+            // The stick was swapped, so do not keep it selected.
+            if (IsAnotherDisk(lastDrives_, d)) {
                 replaced = true;
             } else {
                 restoreIdx = idx;

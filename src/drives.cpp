@@ -513,6 +513,7 @@ bool TryAddDrive(std::vector<DriveInfo>& drives, wchar_t letter, const std::wstr
     info.kind = kind;
     info.totalBytes = totalBytes.QuadPart;
     info.freeBytes = freeBytesAvailable.QuadPart;
+    info.diskId = DiskFingerprint(info.letter);
 
     const auto freeGb = static_cast<uint64_t>(info.freeBytes / (1024ULL * 1024ULL * 1024ULL));
     const auto totalGb = static_cast<uint64_t>(info.totalBytes / (1024ULL * 1024ULL * 1024ULL));
@@ -749,7 +750,7 @@ DriveIdentity GetDriveIdentity(const std::wstring& driveLetter) {
     return identity;
 }
 
-std::wstring DriveFingerprint(const std::wstring& driveLetter) {
+std::wstring DiskFingerprint(const std::wstring& driveLetter) {
     const DriveIdentity identity = GetDriveIdentity(driveLetter);
     if (!identity.valid) {
         return L"";
@@ -757,10 +758,21 @@ std::wstring DriveFingerprint(const std::wstring& driveLetter) {
     std::wostringstream out;
     for (const DWORD diskNumber : identity.diskNumbers) {
         const DiskDeviceInfo info = QueryDiskDeviceInfo(diskNumber);
-        out << diskNumber << L"|" << info.serial << L"|" << info.vendor << L"|" << info.product << L";";
+        out << diskNumber << L"|" << info.serial << L"|" << info.vendor << L"|" << info.product << L"|"
+            << info.sizeBytes << L";";
     }
-    out << GetDriveTotalBytes(driveLetter);
     return out.str();
+}
+
+std::wstring DriveFingerprint(const std::wstring& driveLetter) {
+    const std::wstring disk = DiskFingerprint(driveLetter);
+    return disk.empty() ? disk : disk + std::to_wstring(GetDriveTotalBytes(driveLetter));
+}
+
+bool IsAnotherDisk(const std::vector<DriveInfo>& before, const DriveInfo& now) {
+    const auto old = std::find_if(before.begin(), before.end(),
+                                  [&](const DriveInfo& drive) { return drive.letter == now.letter; });
+    return old != before.end() && !old->diskId.empty() && old->diskId != now.diskId;
 }
 
 DiskDeviceInfo QueryDiskDeviceInfo(const DWORD diskNumber) {
@@ -789,6 +801,12 @@ DiskDeviceInfo QueryDiskDeviceInfo(const DWORD diskNumber) {
     DWORD returned = 0;
     const BOOL ok = DeviceIoControl(disk, IOCTL_STORAGE_QUERY_PROPERTY, &query, sizeof(query), buffer,
                                     sizeof(buffer), &returned, nullptr);
+    DISK_GEOMETRY_EX geometry{};
+    DWORD geometryBytes = 0;
+    if (DeviceIoControl(disk, IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, nullptr, 0, &geometry, sizeof(geometry),
+                        &geometryBytes, nullptr)) {
+        info.sizeBytes = static_cast<uint64_t>(geometry.DiskSize.QuadPart);
+    }
     CloseHandle(disk);
     if (ok && returned >= sizeof(STORAGE_DEVICE_DESCRIPTOR)) {
         const auto* desc = reinterpret_cast<const STORAGE_DEVICE_DESCRIPTOR*>(buffer);

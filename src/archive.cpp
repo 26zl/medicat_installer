@@ -232,7 +232,8 @@ bool VerifySolidMd5(MediCatArchiveInfo& info, const MediCatReleaseInfo& release,
     if (checkSha256 && _stricmp(sha256Hex.c_str(), release.sha256) != 0) {
         info.state = MediCatArchiveState::HashMismatch;
         info.expectedMd5Hex = release.md5;
-        error = L"SHA-256 mismatch";
+        error = L"The MD5 is right, but the SHA-256 is " + Utf8ToWide(sha256Hex) + L" instead of " +
+                Utf8ToWide(release.sha256);
         return false;
     }
 
@@ -485,10 +486,16 @@ bool IsMediCatArchiveReadyForInstall(
             !info.failingPartName.empty() ? info.failingPartName : info.displayName;
 
         if (info.state == MediCatArchiveState::HashMismatch) {
+            const bool onlySha256Differs = Md5HexEquals(info.md5Hex, info.expectedMd5Hex.c_str());
             if (onLog) {
-                onLog(i18n::Tr(L"log.archive_hash_mismatch", FormatMd5HexForDisplay(info.md5Hex), expectedMd5));
+                onLog(onlySha256Differs ? hashError
+                                        : i18n::Tr(L"log.archive_hash_mismatch", FormatMd5HexForDisplay(info.md5Hex),
+                                                   expectedMd5));
             }
             userMessage = i18n::Tr(L"messages.archive_corrupt", corruptName.c_str(), expectedMd5);
+            if (onlySha256Differs) {
+                userMessage += L"\n\n" + hashError;
+            }
             userTitle = i18n::Tr(L"titles.archive_corrupt");
             return false;
         }
